@@ -30,6 +30,7 @@ const resolveDbProductId = (id) => {
     if (sLower === '104' || sLower === 'bs-104' || sLower === 'blush-pink-embroidered-floral-co-ord-set') return 104;
     if (sLower === '102' || sLower === 'bs-102' || sLower === 'teal-embroidered-floral-co-ord-set') return 102;
     if (sLower === '81' || sLower === 'firoza-aqua-gold-embroidered-crop-top-sharara-set' || sLower === 'firoza-aqua-gold-hand-embroidered-gharara-set') return 81;
+    if (sLower === '96' || sLower === 'sona-co-ord-set') return 96;
     if (sLower === '105') return 105;
     if (sLower === '106') return 106;
     const digits = s.replace(/\D/g, '');
