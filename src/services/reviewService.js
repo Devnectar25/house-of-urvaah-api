@@ -9,6 +9,7 @@ const resolveNumericProductId = (productId) => {
     if (s === 'prod-103') return 107;
     if (s === '104' || s === 'bs-104' || s === 'blush-pink-embroidered-floral-co-ord-set') return 104;
     if (s === '102' || s === 'bs-102' || s === 'teal-embroidered-floral-co-ord-set') return 102;
+    if (s === '81' || s === 'firoza-aqua-gold-embroidered-crop-top-sharara-set' || s === 'firoza-aqua-gold-hand-embroidered-gharara-set') return 81;
     const matches = s.match(/\d+/);
     return matches ? parseInt(matches[0], 10) : 0;
 };

@@ -3,21 +3,37 @@ const storageService = require("./storageService");
 const stockNotificationService = require("./stockNotificationService");
 const { filterValidSizes } = require("../utils/sizeValidator");
 
+// Normalize a product URL slug: strip leading /product/:id/ or /, lowercase, hyphenate
+const cleanProductSlug = (slug) => {
+    if (slug === undefined || slug === null) return undefined;
+    const raw = String(slug).trim().replace(/^\/+|\/+$/g, '');
+    if (!raw) return '';
+    // If someone pasted '/product/81/my-slug', keep the final segment
+    const parts = raw.split('/').filter(Boolean);
+    const lastSeg = parts[0] === 'product' && parts.length >= 2 ? parts[parts.length - 1] : parts[parts.length - 1] || '';
+    return lastSeg
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+};
+
 // Map frontend/catalog IDs (e.g., 101, 103, bs-101) to actual DB product_id rows
 const resolveDbProductId = (id) => {
     if (!id && id !== 0) return id;
     const s = String(id).trim();
-    if (s === '101' || s === 'bs-101' || s === 'prod-101' || s === 'mocha-brown-embroidered-co-ord-set') return 105;
-    if (s === '103' || s === 'bs-103' || s === 'prod-102' || s === 'sage-bloom-embroidered-corset') return 106;
-    if (s === '108' || s === 'prod-105') return 108;
-    if (s === '109' || s === 'bs-105' || s === 'prod-109' || s === 'ivory-heart-corset-kurti') return 109;
-    if (s === '107' || s === 'prod-103') return 107;
-    if (s === '104' || s === 'bs-104' || s === 'blush-pink-embroidered-floral-co-ord-set') return 104;
-    if (s === '102' || s === 'bs-102' || s === 'teal-embroidered-floral-co-ord-set') return 102;
-    if (s === '105') return 105;
-    if (s === '106') return 106;
+    const sLower = s.toLowerCase();
+    if (sLower === '101' || sLower === 'bs-101' || sLower === 'prod-101' || sLower === 'mocha-brown-embroidered-co-ord-set') return 105;
+    if (sLower === '103' || sLower === 'bs-103' || sLower === 'prod-102' || sLower === 'sage-bloom-embroidered-corset') return 106;
+    if (sLower === '108' || sLower === 'prod-105') return 108;
+    if (sLower === '109' || sLower === 'bs-105' || sLower === 'prod-109' || sLower === 'ivory-heart-corset-kurti') return 109;
+    if (sLower === '107' || sLower === 'prod-103') return 107;
+    if (sLower === '104' || sLower === 'bs-104' || sLower === 'blush-pink-embroidered-floral-co-ord-set') return 104;
+    if (sLower === '102' || sLower === 'bs-102' || sLower === 'teal-embroidered-floral-co-ord-set') return 102;
+    if (sLower === '81' || sLower === 'firoza-aqua-gold-embroidered-crop-top-sharara-set' || sLower === 'firoza-aqua-gold-hand-embroidered-gharara-set') return 81;
+    if (sLower === '105') return 105;
+    if (sLower === '106') return 106;
     const digits = s.replace(/\D/g, '');
-    if (digits) {
+    if (digits && /^\d+$/.test(s.replace(/^(bs-|prod-)/i, ''))) {
         const num = parseInt(digits, 10);
         if (num === 101) return 105;
         if (num === 103) return 106;
@@ -262,7 +278,15 @@ const mapProduct = (p) => {
         active: p.active !== false && p.is_active !== false,
         is_active: p.active !== false && p.is_active !== false,
         colorImages: colorImages,
-        color_images: colorImages
+        color_images: colorImages,
+        metaTitle: p.meta_title || '',
+        meta_title: p.meta_title || '',
+        metaDescription: p.meta_description || '',
+        meta_description: p.meta_description || '',
+        imageAlt: p.image_alt || '',
+        image_alt: p.image_alt || '',
+        urlSlug: p.url_slug || '',
+        url_slug: p.url_slug || ''
     };
 };
 
@@ -408,12 +432,13 @@ exports.getProductById = async (id) => {
     const searchId = resolveDbProductId(id);
     const isNum = !isNaN(searchId);
     
-    // Check numeric vs text ID search
+    // Check numeric vs text ID search (supports custom SEO url_slug lookups)
+    const cleanLookup = String(searchId).trim().replace(/^\/+|\/+$/g, '');
     const query = isNum
         ? `${BASE_PRODUCT_QUERY} WHERE p.product_id = $1::integer OR p.id = $1::integer`
-        : `${BASE_PRODUCT_QUERY} WHERE p.style_code = $1 OR p.title ILIKE $1`;
+        : `${BASE_PRODUCT_QUERY} WHERE LOWER(p.url_slug) = LOWER($1) OR p.style_code = $1 OR p.title ILIKE $1`;
 
-    const result = await pool.query(query, [searchId]);
+    const result = await pool.query(query, [isNum ? searchId : cleanLookup]);
     return result.rows[0] ? mapProduct(result.rows[0]) : null;
 };
 
@@ -855,10 +880,16 @@ exports.createProduct = async (product) => {
     const allowedColors = Array.isArray(colors) ? colors : ['Default'];
     const cleanColorImages = sanitizeColorImages(colorImages ?? color_images, allowedColors);
 
+    const metaTitleVal = (product.metaTitle ?? product.meta_title ?? '').trim() || null;
+    const metaDescVal = (product.metaDescription ?? product.meta_description ?? '').trim() || null;
+    const imageAltVal = (product.imageAlt ?? product.image_alt ?? '').trim() || null;
+    const rawSlugVal = product.urlSlug ?? product.url_slug;
+    const urlSlugVal = cleanProductSlug(rawSlugVal) || null;
+
     const result = await pool.query(
         `INSERT INTO products 
-        (title, description, short_description, full_description, price, sale_price, category_id, brand, image_url, images, is_featured, is_recommended, is_active, stock_quantity, stock, quantity, instock, sizes, colors, fabric, fit_type, care_instructions, style_code, subcategory_id, specifications, name_options, product_details, size_stock, video_url, tags, occasion, fabric_slug, new_arrival, color_images, created_at, updated_at) 
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25::jsonb, $26::jsonb, $27, $28::text[], $29, $30, $31, $32::jsonb, NOW(), NOW()) 
+        (title, description, short_description, full_description, price, sale_price, category_id, brand, image_url, images, is_featured, is_recommended, is_active, stock_quantity, stock, quantity, instock, sizes, colors, fabric, fit_type, care_instructions, style_code, subcategory_id, specifications, name_options, product_details, size_stock, video_url, tags, occasion, fabric_slug, new_arrival, color_images, meta_title, meta_description, image_alt, url_slug, created_at, updated_at) 
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25::jsonb, $26::jsonb, $27, $28::text[], $29, $30, $31, $32::jsonb, $33, $34, $35, $36, NOW(), NOW()) 
         RETURNING *`,
         [
             productTitle, description || '', shortDesc, fullDesc, currPrice, origPrice, parsedCatId,
@@ -875,7 +906,11 @@ exports.createProduct = async (product) => {
             cleanOccasion(product.occasion) || null,
             cleanFabricSlug(product.fabric_slug ?? product.fabricSlug) || null,
             cleanNewArrival(product.new_arrival),
-            JSON.stringify(cleanColorImages)
+            JSON.stringify(cleanColorImages),
+            metaTitleVal,
+            metaDescVal,
+            imageAltVal,
+            urlSlugVal
         ]
     );
     return mapProduct(result.rows[0]);
@@ -994,6 +1029,15 @@ exports.updateProduct = async (id, product) => {
 
     const cleanSizes = sizes !== undefined ? filterValidSizes(sizes) : undefined;
 
+    const hasMetaTitleUpdate = (product.metaTitle !== undefined || product.meta_title !== undefined);
+    const metaTitleVal = hasMetaTitleUpdate ? String(product.metaTitle ?? product.meta_title ?? '').trim() : '';
+    const hasMetaDescUpdate = (product.metaDescription !== undefined || product.meta_description !== undefined);
+    const metaDescVal = hasMetaDescUpdate ? String(product.metaDescription ?? product.meta_description ?? '').trim() : '';
+    const hasImageAltUpdate = (product.imageAlt !== undefined || product.image_alt !== undefined);
+    const imageAltVal = hasImageAltUpdate ? String(product.imageAlt ?? product.image_alt ?? '').trim() : '';
+    const hasUrlSlugUpdate = (product.urlSlug !== undefined || product.url_slug !== undefined);
+    const urlSlugVal = hasUrlSlugUpdate ? (cleanProductSlug(product.urlSlug ?? product.url_slug) ?? '') : '';
+
     const result = await pool.query(
         `UPDATE products 
         SET title = COALESCE($2, title),
@@ -1034,6 +1078,10 @@ exports.updateProduct = async (id, product) => {
             fabric_slug = CASE WHEN $33::boolean THEN NULLIF($34, '') ELSE fabric_slug END,
             new_arrival = CASE WHEN $35::boolean THEN $36::boolean ELSE new_arrival END,
             color_images = CASE WHEN $37::boolean THEN $38::jsonb ELSE color_images END,
+            meta_title = CASE WHEN $39::boolean THEN NULLIF($40, '') ELSE meta_title END,
+            meta_description = CASE WHEN $41::boolean THEN NULLIF($42, '') ELSE meta_description END,
+            image_alt = CASE WHEN $43::boolean THEN NULLIF($44, '') ELSE image_alt END,
+            url_slug = CASE WHEN $45::boolean THEN NULLIF($46, '') ELSE url_slug END,
             updated_at = NOW()
         WHERE product_id = $1::integer OR id = $1::integer
         RETURNING *`,
@@ -1075,7 +1123,15 @@ exports.updateProduct = async (id, product) => {
             product.new_arrival !== undefined,
             cleanNewArrival(product.new_arrival),
             hasColorImagesUpdate,
-            JSON.stringify(cleanColorImages)
+            JSON.stringify(cleanColorImages),
+            hasMetaTitleUpdate,
+            metaTitleVal,
+            hasMetaDescUpdate,
+            metaDescVal,
+            hasImageAltUpdate,
+            imageAltVal,
+            hasUrlSlugUpdate,
+            urlSlugVal
         ]
     );
 
