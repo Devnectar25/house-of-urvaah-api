@@ -13,7 +13,13 @@ const mapCategory = (cat) => {
         active: activeVal,
         is_active: activeVal,
         category_image: imgVal,
-        image_url: imgVal
+        image_url: imgVal,
+        metaTitle: cat.meta_title || '',
+        meta_title: cat.meta_title || '',
+        metaDescription: cat.meta_description || '',
+        meta_description: cat.meta_description || '',
+        imageAlt: cat.image_alt || '',
+        image_alt: cat.image_alt || ''
     };
 };
 
@@ -64,7 +70,10 @@ exports.getCategoryById = async (id) => {
 };
 
 exports.createCategory = async (data) => {
-    const { name, description, active, is_active, category_image, image_url, slug } = data;
+    const {
+        name, description, active, is_active, category_image, image_url, slug,
+        metaTitle, meta_title, metaDescription, meta_description, imageAlt, image_alt
+    } = data;
     const trimmedName = (name || '').trim();
     if (!trimmedName) {
         const error = new Error("Category name is required");
@@ -72,7 +81,8 @@ exports.createCategory = async (data) => {
         throw error;
     }
 
-    const generatedSlug = (slug || trimmedName).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const cleanSlugInput = (slug || '').trim().replace(/^\/+|\/+$/g, '');
+    const generatedSlug = (cleanSlugInput || trimmedName).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
     // Check if a category with this name or slug already exists (case-insensitive)
     const existingCheck = await pool.query(
@@ -88,16 +98,22 @@ exports.createCategory = async (data) => {
 
     const activeVal = active !== undefined ? Boolean(active) : (is_active !== undefined ? Boolean(is_active) : true);
     const imgVal = category_image || image_url || null;
+    const metaTitleVal = (metaTitle ?? meta_title ?? '').trim() || null;
+    const metaDescVal = (metaDescription ?? meta_description ?? '').trim() || null;
+    const imageAltVal = (imageAlt ?? image_alt ?? '').trim() || null;
 
     const result = await pool.query(
-        "INSERT INTO categories (name, description, active, is_active, category_image, image_url, slug, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW()) RETURNING *",
-        [trimmedName, description, activeVal, activeVal, imgVal, imgVal, generatedSlug]
+        "INSERT INTO categories (name, description, active, is_active, category_image, image_url, slug, meta_title, meta_description, image_alt, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()) RETURNING *",
+        [trimmedName, description, activeVal, activeVal, imgVal, imgVal, generatedSlug, metaTitleVal, metaDescVal, imageAltVal]
     );
     return mapCategory(result.rows[0]);
 };
 
 exports.updateCategory = async (id, data) => {
-    const { name, description, active, is_active, category_image, image_url, slug } = data;
+    const {
+        name, description, active, is_active, category_image, image_url, slug,
+        metaTitle, meta_title, metaDescription, meta_description, imageAlt, image_alt
+    } = data;
     const trimmedName = name !== undefined ? (name || '').trim() : null;
 
     if (trimmedName !== null && !trimmedName) {
@@ -106,7 +122,10 @@ exports.updateCategory = async (id, data) => {
         throw error;
     }
 
-    const generatedSlug = slug ? slug.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : (trimmedName ? trimmedName.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : null);
+    const cleanSlugInput = slug !== undefined ? String(slug || '').trim().replace(/^\/+|\/+$/g, '') : '';
+    const generatedSlug = cleanSlugInput
+        ? cleanSlugInput.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+        : (trimmedName ? trimmedName.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : null);
 
     // If updating name or slug, check for duplicates excluding this category id
     if (trimmedName || generatedSlug) {
@@ -125,9 +144,27 @@ exports.updateCategory = async (id, data) => {
     const activeVal = active !== undefined ? Boolean(active) : (is_active !== undefined ? Boolean(is_active) : null);
     const imgVal = category_image !== undefined ? category_image : (image_url !== undefined ? image_url : null);
 
+    const hasMetaTitle = metaTitle !== undefined || meta_title !== undefined;
+    const metaTitleVal = hasMetaTitle ? String(metaTitle ?? meta_title ?? '').trim() : '';
+    const hasMetaDesc = metaDescription !== undefined || meta_description !== undefined;
+    const metaDescVal = hasMetaDesc ? String(metaDescription ?? meta_description ?? '').trim() : '';
+    const hasImageAlt = imageAlt !== undefined || image_alt !== undefined;
+    const imageAltVal = hasImageAlt ? String(imageAlt ?? image_alt ?? '').trim() : '';
+
     const result = await pool.query(
-        "UPDATE categories SET name = COALESCE($1, name), description = COALESCE($2, description), active = COALESCE($3, active), is_active = COALESCE($3, is_active), category_image = COALESCE($4, category_image), image_url = COALESCE($4, image_url), slug = COALESCE($5, slug) WHERE id = $6 RETURNING *",
-        [trimmedName, description, activeVal, imgVal, generatedSlug, id]
+        `UPDATE categories
+        SET name = COALESCE($1, name),
+            description = COALESCE($2, description),
+            active = COALESCE($3, active),
+            is_active = COALESCE($3, is_active),
+            category_image = COALESCE($4, category_image),
+            image_url = COALESCE($4, image_url),
+            slug = COALESCE($5, slug),
+            meta_title = CASE WHEN $7::boolean THEN NULLIF($8, '') ELSE meta_title END,
+            meta_description = CASE WHEN $9::boolean THEN NULLIF($10, '') ELSE meta_description END,
+            image_alt = CASE WHEN $11::boolean THEN NULLIF($12, '') ELSE image_alt END
+        WHERE id = $6 RETURNING *`,
+        [trimmedName, description, activeVal, imgVal, generatedSlug, id, hasMetaTitle, metaTitleVal, hasMetaDesc, metaDescVal, hasImageAlt, imageAltVal]
     );
     return mapCategory(result.rows[0]);
 };
