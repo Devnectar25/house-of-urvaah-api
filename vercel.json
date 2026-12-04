@@ -1,5 +1,8 @@
 {
-  "regions": ["icn1"],
+  "regions": ["bom1"],
+  "git": {
+    "deploymentEnabled": false
+  },
   "rewrites": [
     {
       "source": "/(.*)",
