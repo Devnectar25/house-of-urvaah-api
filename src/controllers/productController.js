@@ -179,7 +179,13 @@ exports.getActiveProducts = async (req, res) => {
 
 exports.getFeaturedProducts = async (req, res) => {
     try {
-        const data = await productService.getFeaturedProducts();
+        const userId = req.user?.id || req.user?.user_id || req.query.userId || req.query.user_id || null;
+        const parseIds = (val) => (val ? String(val).split(',').map((s) => s.trim()).filter(Boolean) : []);
+        const recentlyViewed = parseIds(req.query.recentlyViewed || req.query.recently_viewed);
+        const cart = parseIds(req.query.cart || req.query.cartProductIds);
+        const wishlist = parseIds(req.query.wishlist);
+
+        const data = await productService.getFeaturedProducts({ userId, recentlyViewed, cart, wishlist });
         res.json({ success: true, data });
     } catch (error) {
         console.error("Error in getFeaturedProducts:", error);

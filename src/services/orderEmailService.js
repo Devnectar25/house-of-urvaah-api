@@ -33,6 +33,20 @@ const getPublicFrontendUrl = () => {
 
 const FRONTEND_URL = getPublicFrontendUrl();
 const SUPPORT_EMAIL = 'houseofurvaah@gmail.com';
+const getOwnerEmail = () => (process.env.OWNER_EMAIL || process.env.BREVO_OWNER_EMAIL || 'houseofurvaah@gmail.com').trim();
+
+/**
+ * Escapes HTML special characters to prevent XSS in email templates
+ */
+const escapeHtml = (value) => {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
 
 /**
  * Validates whether a string is a well-formed email address
@@ -211,7 +225,7 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
       year: 'numeric'
     });
 
-    const isCod = String(order.payment_method || '').toLowerCase() === 'cod';
+    const isCod = /cod|cash/i.test(String(order.payment_method || ''));
     const paymentStatusBadge = isCod 
       ? 'PENDING (CASH ON DELIVERY)' 
       : (order.payment_status === 'Paid' ? 'PAID &bull; VERIFIED' : 'AWAITING PAYMENT');
@@ -220,7 +234,10 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
       const itemPrice = parseFloat(item.price || 0);
       const itemQty = parseInt(item.quantity || 1, 10);
       const itemTotal = itemPrice * itemQty;
-      const variantText = item.size ? `Size: ${item.size}` : '';
+      const variantText = [
+        item.piece_option ? `Option: ${String(item.piece_option).toUpperCase()}` : null,
+        item.size ? `Size: ${item.size}` : null
+      ].filter(Boolean).join(' &bull; ');
 
       return `
         <tr>
@@ -1179,7 +1196,10 @@ const sendDeliveryConfirmationWorkflow = async (orderId, options = {}) => {
       const feedbackUrl = `${publicUrl}/product/${prodId}?openReview=true#customer-reviews`;
       const itemPrice = parseFloat(item.price || 0);
       const itemQty = parseInt(item.quantity || 1, 10);
-      const variantText = item.size ? `Size: ${item.size}` : '';
+      const variantText = [
+        item.piece_option ? `Option: ${String(item.piece_option).toUpperCase()}` : null,
+        item.size ? `Size: ${item.size}` : null
+      ].filter(Boolean).join(' &bull; ');
 
       return `
         <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 18px 16px; margin-bottom: 14px; font-family: 'Helvetica Neue', Arial, sans-serif; box-sizing: border-box;">
@@ -1512,6 +1532,390 @@ const downloadInvoiceByToken = async (token) => {
   return { pdfBuffer, filename, notification };
 };
 
+// ============================================================================
+// WORKFLOW 5: OWNER PARCEL & ORDER NOTIFICATION EMAIL (VIA BREVO)
+// ============================================================================
+
+/**
+ * Sends complete customer, order, and parcel-shipping details to the store owner
+ * so the owner has everything needed to pack and dispatch the parcel.
+ * Idempotency: owner_order_notification:${order.id}
+ */
+const sendOwnerOrderNotificationWorkflow = async (orderId, options = {}) => {
+  const { forceResend = false } = options;
+
+  try {
+    const order = await fetchOrderDetails(orderId);
+    if (!order) {
+      console.error(`[OwnerOrderWorkflow] Order not found: ${orderId}`);
+      return { success: false, error: 'Order not found' };
+    }
+
+    const idempotencyKey = `owner_order_notification:${order.id}`;
+    const existing = await pool.query(
+      `SELECT id, status FROM public.email_notifications WHERE idempotency_key = $1`,
+      [idempotencyKey]
+    );
+
+    if (existing.rows.length > 0 && !forceResend && existing.rows[0].status === 'sent') {
+      console.log(`[OwnerOrderWorkflow] Already sent for order #${order.order_number}. Skipping duplicate.`);
+      return { success: true, skipped: true, notificationId: existing.rows[0].id };
+    }
+
+    let customerEmail = order.customer_email || '';
+    let customerName = order.recipient_name || '';
+    let customerPhone = order.recipient_phone || order.customer_phone || '';
+    try {
+      const resolved = await resolveAuthoritativeRecipient(order);
+      customerEmail = resolved.email || customerEmail;
+      customerName = customerName || resolved.name;
+      customerPhone = customerPhone || resolved.phone;
+    } catch (resolveErr) {
+      console.warn('[OwnerOrderWorkflow] Recipient lookup fallback:', resolveErr.message);
+    }
+
+    const ownerEmail = getOwnerEmail();
+    const isCod = /cod|cash/i.test(String(order.payment_method || ''));
+    const paymentMethodLabel = isCod ? 'Cash on Delivery (COD)' : 'Razorpay Prepaid';
+    const paymentStatusLabel = isCod
+      ? (order.payment_status || 'Pending COD')
+      : (order.payment_status || 'Paid');
+
+    const orderDateIST = new Date(order.created_at || Date.now()).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    const subject = `New Order Received #${order.order_number} (${paymentMethodLabel}) — Ready for Parcel Dispatch`;
+
+    let notificationId = existing.rows[0]?.id || null;
+    if (notificationId) {
+      await pool.query(
+        `UPDATE public.email_notifications SET status = 'pending', attempt_count = attempt_count + 1, updated_at = NOW() WHERE id = $1`,
+        [notificationId]
+      );
+    } else {
+      const ins = await pool.query(
+        `INSERT INTO public.email_notifications (
+          workflow_type, order_id, order_number, customer_id, recipient_email, recipient_name,
+          subject, event_type, status, idempotency_key, metadata, created_at, updated_at
+        ) VALUES (
+          'OWNER_ORDER_ALERT', $1, $2, $3, $4, $5,
+          $6, 'OWNER_PARCEL_NOTIFICATION', 'pending', $7, $8, NOW(), NOW()
+        ) RETURNING id`,
+        [
+          order.id,
+          order.order_number,
+          order.user_id,
+          ownerEmail,
+          'House of Urvaah Owner',
+          subject,
+          idempotencyKey,
+          JSON.stringify({ paymentMethod: order.payment_method, total: order.total, postalCode: order.postal_code || null })
+        ]
+      );
+      notificationId = ins.rows[0].id;
+    }
+
+    const itemsRowsHtml = (order.items || []).map((item) => {
+      const qty = parseInt(item.quantity || 1, 10);
+      const unitPrice = parseFloat(item.price || 0);
+      const lineTotal = unitPrice * qty;
+      const itemNotes = [
+        item.piece_option ? `Option: ${escapeHtml(String(item.piece_option).toUpperCase())}` : null,
+        item.size ? `Size: ${escapeHtml(item.size)}` : null,
+        item.color && String(item.color).toLowerCase() !== 'default' ? `Color: ${escapeHtml(item.color)}` : null,
+        item.product_id ? `ID/SKU: ${escapeHtml(item.product_id)}` : null,
+        item.custom_measurements ? `Custom: ${escapeHtml(JSON.stringify(item.custom_measurements))}` : null,
+        item.notes ? `Note: ${escapeHtml(item.notes)}` : null
+      ].filter(Boolean).join(' &bull; ');
+
+      return `
+        <tr>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; font-size: 13px; color: #111111;">
+            <strong>${escapeHtml(item.name || item.title || 'Garment')}</strong>
+            ${itemNotes ? `<div style="font-size: 11px; color: #555555; margin-top: 3px;">${itemNotes}</div>` : ''}
+          </td>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; text-align: center; font-size: 13px;">${qty}</td>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; text-align: right; font-size: 13px;">${formatINR(unitPrice)}</td>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; text-align: right; font-size: 13px; font-weight: 600;">${formatINR(lineTotal)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const subtotal = parseFloat(order.subtotal || order.total || 0);
+    const discount = parseFloat(order.discount_amount || 0);
+    const shippingFee = parseFloat(order.shipping_fee || order.shipping_cost || 0);
+    const grandTotal = parseFloat(order.total || 0);
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+          body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+          table { border-collapse: collapse; }
+          @media only screen and (max-width: 600px) {
+            .email-outer { padding: 12px 8px !important; }
+            .email-card { padding: 18px 14px !important; }
+            .stack-col { display: block !important; width: 100% !important; box-sizing: border-box !important; border-right: none !important; border-bottom: 1px solid #EAE6DF !important; }
+            .stack-col-last { display: block !important; width: 100% !important; box-sizing: border-box !important; }
+            .items-th, .items-td { padding: 8px 4px !important; font-size: 12px !important; }
+          }
+        </style>
+      </head>
+      <body style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #FAF8F3; color: #111111; margin: 0; padding: 0;">
+        <div class="email-outer" style="padding: 20px 10px;">
+        <div class="email-card" style="max-width: 640px; width: 100%; box-sizing: border-box; margin: 0 auto; background: #FFFFFF; border: 1px solid #E5E0D8; padding: 24px;">
+          <div style="border-bottom: 2px solid #111111; padding-bottom: 14px; margin-bottom: 18px;">
+            <div style="font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #777777;">HOUSE OF URVAAH &bull; OWNER DISPATCH ALERT</div>
+            <h1 style="margin: 6px 0 0; font-size: 20px; line-height: 1.3; font-weight: 600; color: #111111; word-break: break-word;">New Order #${escapeHtml(order.order_number)}</h1>
+            <div style="font-size: 12px; color: #555555; margin-top: 4px;">Placed on ${escapeHtml(orderDateIST)} IST</div>
+          </div>
+
+          <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 18px; background: #FAF8F3; border: 1px solid #EAE6DF;">
+            <tr>
+              <td class="stack-col" style="padding: 14px; vertical-align: top; width: 50%; border-right: 1px solid #EAE6DF; word-break: break-word;">
+                <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #555555; margin-bottom: 8px;">Customer &amp; Parcel Address</div>
+                <div style="font-size: 13px; line-height: 1.6; color: #111111;">
+                  <strong>${escapeHtml(customerName || 'Customer')}</strong><br/>
+                  Phone: <strong>${escapeHtml(customerPhone || 'N/A')}</strong><br/>
+                  Email: <span style="word-break: break-all;">${escapeHtml(customerEmail || 'N/A')}</span><br/>
+                  ${order.address_label ? `Label: ${escapeHtml(order.address_label)}<br/>` : ''}
+                  ${escapeHtml(order.full_address || 'Address not provided')}<br/>
+                  ${escapeHtml([order.city, order.state].filter(Boolean).join(', '))} ${order.postal_code ? `- <strong>${escapeHtml(order.postal_code)}</strong>` : ''}<br/>
+                  India
+                </div>
+              </td>
+              <td class="stack-col-last" style="padding: 14px; vertical-align: top; width: 50%; word-break: break-word;">
+                <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #555555; margin-bottom: 8px;">Order &amp; Payment Details</div>
+                <div style="font-size: 13px; line-height: 1.6; color: #111111;">
+                  Order ID: <strong>#${escapeHtml(order.order_number)}</strong><br/>
+                  Payment Method: <strong>${escapeHtml(paymentMethodLabel)}</strong><br/>
+                  Payment Status: <strong>${escapeHtml(paymentStatusLabel)}</strong><br/>
+                  ${order.razorpay_payment_id ? `Razorpay Payment ID: <span style="word-break: break-all;">${escapeHtml(order.razorpay_payment_id)}</span><br/>` : ''}
+                  ${order.razorpay_order_id ? `Razorpay Order ID: <span style="word-break: break-all;">${escapeHtml(order.razorpay_order_id)}</span><br/>` : ''}
+                  ${order.coupon_code ? `Coupon Applied: <strong>${escapeHtml(order.coupon_code)}</strong><br/>` : ''}
+                  ${order.notes ? `Customer Notes: <em>${escapeHtml(order.notes)}</em>` : ''}
+                </div>
+              </td>
+            </tr>
+          </table>
+
+          <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #555555; margin-bottom: 8px;">Items to Pack</div>
+          <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; margin-bottom: 18px;">
+            <thead>
+              <tr style="background: #F4F1EA; text-align: left; font-size: 11px; text-transform: uppercase; color: #555555;">
+                <th class="items-th" style="padding: 10px 6px;">Item / Variant</th>
+                <th class="items-th" style="padding: 10px 6px; text-align: center; white-space: nowrap;">Qty</th>
+                <th class="items-th" style="padding: 10px 6px; text-align: right; white-space: nowrap;">Price</th>
+                <th class="items-th" style="padding: 10px 6px; text-align: right; white-space: nowrap;">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${itemsRowsHtml}
+            </tbody>
+          </table>
+
+          <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border-top: 2px solid #111111; padding-top: 10px;">
+            <tr>
+              <td style="padding: 6px 6px; font-size: 13px; color: #555555;">Subtotal</td>
+              <td style="padding: 6px 6px; text-align: right; font-size: 13px; white-space: nowrap;">${formatINR(subtotal)}</td>
+            </tr>
+            ${discount > 0 ? `
+            <tr>
+              <td style="padding: 6px 6px; font-size: 13px; color: #166534;">Discount ${order.coupon_code ? `(${escapeHtml(order.coupon_code)})` : ''}</td>
+              <td style="padding: 6px 6px; text-align: right; font-size: 13px; color: #166534; white-space: nowrap;">-${formatINR(discount)}</td>
+            </tr>` : ''}
+            <tr>
+              <td style="padding: 6px 6px; font-size: 13px; color: #555555;">Shipping</td>
+              <td style="padding: 6px 6px; text-align: right; font-size: 13px; white-space: nowrap;">${shippingFee > 0 ? formatINR(shippingFee) : 'FREE'}</td>
+            </tr>
+            <tr>
+              <td style="padding: 10px 6px; font-size: 15px; font-weight: 700; border-top: 1px solid #EAE6DF;">Grand Total (${isCod ? 'Collect on Delivery' : 'Paid'})</td>
+              <td style="padding: 10px 6px; text-align: right; font-size: 15px; font-weight: 700; border-top: 1px solid #EAE6DF; white-space: nowrap;">${formatINR(grandTotal)}</td>
+            </tr>
+          </table>
+        </div>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const dispatchRes = await sendBrevoEmail({
+      toEmail: ownerEmail,
+      toName: 'House of Urvaah Owner',
+      subject,
+      htmlContent
+    });
+
+    if (dispatchRes.success) {
+      await pool.query(
+        `UPDATE public.email_notifications SET status = 'sent', provider_message_id = $1, sent_at = NOW(), updated_at = NOW() WHERE id = $2`,
+        [dispatchRes.data || null, notificationId]
+      );
+      console.log(`[OwnerOrderWorkflow] Dispatched owner parcel email to ${ownerEmail} for order #${order.order_number}`);
+      return { success: true, notificationId, recipient: ownerEmail };
+    } else {
+      await pool.query(
+        `UPDATE public.email_notifications SET status = 'failed', error_message = $1, updated_at = NOW() WHERE id = $2`,
+        [String(dispatchRes.error || 'Provider dispatch failed'), notificationId]
+      );
+      return { success: false, error: dispatchRes.error, notificationId };
+    }
+  } catch (err) {
+    console.error('[OwnerOrderWorkflow Error]:', err.message);
+    return { success: false, error: err.message };
+  }
+};
+
+// ============================================================================
+// WORKFLOW 6: OWNER CUSTOMER REQUEST NOTIFICATION EMAIL (VIA BREVO)
+// ============================================================================
+
+/**
+ * Notifies the store owner via Brevo whenever a customer submits a
+ * Cancellation Request, Return/Exchange Request, or Storefront Inquiry.
+ */
+const sendOwnerRequestNotificationWorkflow = async ({
+  requestType = 'CUSTOMER_REQUEST',
+  order = null,
+  items = [],
+  reason = '',
+  customer = {},
+  subjectSuffix = '',
+  refundNote = '',
+  toEmail = null
+}) => {
+  try {
+    const cleanType = String(requestType || 'CUSTOMER_REQUEST').toUpperCase();
+    const orderNum = order?.order_number || '';
+    const subject = orderNum
+      ? `House of Urvaah — ${cleanType} for Order #${orderNum}${subjectSuffix ? ` (${subjectSuffix})` : ''}`
+      : `House of Urvaah — New ${cleanType}${subjectSuffix ? `: ${subjectSuffix}` : ''}`;
+
+    const customerName = customer.name || order?.recipient_name || 'Customer';
+    const customerEmail = customer.email || order?.customer_email || 'N/A';
+    const customerPhone = customer.phone || order?.recipient_phone || order?.customer_phone || 'N/A';
+
+    const addressBlock = order
+      ? `${escapeHtml(order.full_address || 'N/A')}<br/>${escapeHtml([order.city, order.state].filter(Boolean).join(', '))} ${order.postal_code ? `- <strong>${escapeHtml(order.postal_code)}</strong>` : ''}`
+      : 'Not applicable (General Inquiry)';
+
+    const itemsList = Array.isArray(items) && items.length > 0 ? items : (order?.items || []);
+    const itemsHtml = itemsList.length > 0
+      ? itemsList.map((it) => `
+          <tr>
+            <td style="padding: 8px; border-bottom: 1px solid #EAE6DF; font-size: 13px;">
+              <strong>${escapeHtml(it.name || it.title || `Item #${it.product_id || ''}`)}</strong>
+              ${it.size ? ` &bull; Size: ${escapeHtml(it.size)}` : ''}
+              ${it.color && String(it.color).toLowerCase() !== 'default' ? ` &bull; Color: ${escapeHtml(it.color)}` : ''}
+            </td>
+            <td style="padding: 8px; border-bottom: 1px solid #EAE6DF; text-align: center; font-size: 13px;">${parseInt(it.quantity || 1, 10)}</td>
+          </tr>
+        `).join('')
+      : '';
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+          body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+          @media only screen and (max-width: 600px) {
+            .email-outer { padding: 12px 8px !important; }
+            .email-card { padding: 18px 14px !important; }
+          }
+        </style>
+      </head>
+      <body style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #FAF8F3; color: #111111; margin: 0; padding: 0;">
+        <div class="email-outer" style="padding: 20px 10px;">
+        <div class="email-card" style="max-width: 640px; width: 100%; box-sizing: border-box; margin: 0 auto; background: #FFFFFF; border: 1px solid #E5E0D8; padding: 24px;">
+          <div style="border-bottom: 2px solid #111111; padding-bottom: 12px; margin-bottom: 18px;">
+            <div style="font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: #777777;">HOUSE OF URVAAH &bull; CUSTOMER REQUEST</div>
+            <h2 style="margin: 6px 0 0; font-size: 18px; color: #111111;">${escapeHtml(cleanType)}${orderNum ? ` — #${escapeHtml(orderNum)}` : ''}</h2>
+          </div>
+
+          <div style="background: #FAF8F3; border: 1px solid #EAE6DF; padding: 14px; font-size: 13px; line-height: 1.6; margin-bottom: 16px;">
+            <strong>Customer:</strong> ${escapeHtml(customerName)}<br/>
+            <strong>Email:</strong> ${escapeHtml(customerEmail)}<br/>
+            <strong>Phone:</strong> ${escapeHtml(customerPhone)}<br/>
+            ${orderNum ? `<strong>Order Number:</strong> #${escapeHtml(orderNum)}<br/>` : ''}
+            ${order ? `<strong>Shipping / Pickup Address:</strong><br/>${addressBlock}<br/>` : ''}
+            <strong>Reason / Message:</strong> ${escapeHtml(reason || 'No details provided')}<br/>
+            ${refundNote ? `<strong>Refund / Payout Info:</strong> ${escapeHtml(refundNote)}<br/>` : ''}
+          </div>
+
+          ${itemsHtml ? `
+          <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #555555; margin-bottom: 6px;">Requested Item(s)</div>
+          <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+              <tr style="background: #F4F1EA; text-align: left; font-size: 11px; text-transform: uppercase; color: #555555;">
+                <th style="padding: 8px;">Item / Variant</th>
+                <th style="padding: 8px; text-align: center;">Qty</th>
+              </tr>
+            </thead>
+            <tbody>${itemsHtml}</tbody>
+          </table>` : ''}
+        </div>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const ownerEmail = (toEmail || getOwnerEmail()).trim();
+    const dispatchRes = await sendBrevoEmail({
+      toEmail: ownerEmail,
+      toName: 'House of Urvaah Owner',
+      subject,
+      htmlContent
+    });
+
+    if (order?.id) {
+      const idemKey = `owner_request:${cleanType.toLowerCase().replace(/[^a-z0-9]+/g, '_')}:${order.id}:${Date.now()}`;
+      try {
+        await pool.query(
+          `INSERT INTO public.email_notifications (
+            workflow_type, order_id, order_number, customer_id, recipient_email, recipient_name,
+            subject, event_type, status, provider_message_id, error_message, idempotency_key, sent_at, created_at, updated_at
+          ) VALUES (
+            'OWNER_REQUEST_ALERT', $1, $2, $3, $4, 'House of Urvaah Owner',
+            $5, $6, $7, $8, $9, $10, CASE WHEN $7 = 'sent' THEN NOW() ELSE NULL END, NOW(), NOW()
+          )`,
+          [
+            order.id,
+            order.order_number,
+            order.user_id,
+            ownerEmail,
+            subject,
+            cleanType,
+            dispatchRes.success ? 'sent' : 'failed',
+            dispatchRes.data || null,
+            dispatchRes.success ? null : String(dispatchRes.error || 'Dispatch failed'),
+            idemKey
+          ]
+        );
+      } catch (logErr) {
+        console.warn('[OwnerRequestWorkflow] Log warning:', logErr.message);
+      }
+    }
+
+    return dispatchRes;
+  } catch (err) {
+    console.error('[OwnerRequestWorkflow Error]:', err.message);
+    return { success: false, error: err.message };
+  }
+};
+
 module.exports = {
   getPublicFrontendUrl,
   resolveAuthoritativeRecipient,
@@ -1519,6 +1923,8 @@ module.exports = {
   sendPaymentStatusWorkflow,
   sendInvoiceWorkflow,
   sendDeliveryConfirmationWorkflow,
+  sendOwnerOrderNotificationWorkflow,
+  sendOwnerRequestNotificationWorkflow,
   retryNotification,
   getEmailNotifications,
   getEmailNotificationStats,

@@ -5,6 +5,11 @@ const shiprocketService = require('./shiprocketService');
 const whatsappService = require('./whatsappService');
 const stockNotificationService = require('./stockNotificationService');
 const orderEmailService = require('./orderEmailService');
+const {
+    resolvePieceVariantForProduct,
+    computePieceVariantsTotalStock,
+    normalizePieceOption
+} = require('../utils/pieceVariantsHelper');
 const settingsService = require('./settingsService');
 const { validateBankDetails } = require('../utils/bankValidator');
 
@@ -222,6 +227,13 @@ exports.createOrder = async (orderData) => {
             throw new Error('Order items cannot be empty.');
         }
 
+        // [COD TEMPORARILY DISABLED] Comment out this block to re-enable Cash on Delivery (COD) in the future
+        const requestedMethodLower = String(paymentMethod || '').toLowerCase();
+        const requestedTypeLower = String(paymentType || '').toLowerCase();
+        if (requestedMethodLower === 'cod' || requestedMethodLower.includes('cash on delivery') || requestedTypeLower === 'cod') {
+            throw new Error('Cash on Delivery (COD) is currently unavailable. Please choose UPI or Card payment.');
+        }
+
         // Duplicate-submission guard: serialise on the order number; a replay of the same order by the
         // same customer returns the order already placed (no second charge / stock deduction), and a
         // random-number clash with another customer's order gets a fresh number.
@@ -276,50 +288,68 @@ exports.createOrder = async (orderData) => {
             for (const item of items) {
                 const validProductId = await resolveDbProductId(client, item.id || item.productId, item.name);
                 const prodRes = await client.query(
-                    'SELECT price, sale_price, stock_quantity, quantity, title, category_id, brand, is_active, size_stock, sizes FROM products WHERE product_id::text = $1::text LIMIT 1',
+                    'SELECT price, sale_price, stock_quantity, quantity, title, category_id, brand, is_active, size_stock, sizes, piece_variants FROM products WHERE product_id::text = $1::text LIMIT 1',
                     [String(validProductId)]
                 );
                 const prodRow = prodRes.rows[0];
-                const realPrice = (prodRow?.price !== undefined && prodRow?.price !== null && !isNaN(parseFloat(prodRow.price)))
-                    ? parseFloat(prodRow.price)
-                    : (parseFloat(item.price) || 0);
+                const itemSize = (item.size || item.selectedSize || '').trim();
+                const reqPieceOpt = item.pieceOption || item.piece_option || '';
+                const resolvedPv = prodRow ? resolvePieceVariantForProduct(prodRow, reqPieceOpt, itemSize) : null;
+
+                const realPrice = resolvedPv
+                    ? resolvedPv.price
+                    : ((prodRow?.price !== undefined && prodRow?.price !== null && !isNaN(parseFloat(prodRow.price)))
+                        ? parseFloat(prodRow.price)
+                        : (parseFloat(item.price) || 0));
                 const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
 
                 if (prodRow) {
-                    let overallStock = parseInt(prodRow.stock_quantity ?? prodRow.quantity ?? 0, 10);
-                    if (prodRow.size_stock && typeof prodRow.size_stock === 'object') {
-                        const sumSizeStock = Object.values(prodRow.size_stock).reduce((acc, v) => acc + (parseInt(v, 10) || 0), 0);
-                        if (sumSizeStock > 0 && overallStock <= 0) {
-                            overallStock = sumSizeStock;
-                        }
-                    }
                     const isActive = prodRow.is_active !== false;
-
-                    if (!isActive || overallStock <= 0) {
+                    if (!isActive) {
                         throw new Error(`Product "${prodRow.title || item.name}" is currently out of stock.`);
                     }
 
-                    // Check size-specific stock if size is provided
-                    const itemSize = (item.size || item.selectedSize || '').trim();
-                    let sizeStock = null;
-                    if (prodRow.size_stock && typeof prodRow.size_stock === 'object' && itemSize) {
-                        const matchedKey = Object.keys(prodRow.size_stock).find(
-                            k => k.trim().toUpperCase() === itemSize.toUpperCase()
-                        );
-                        if (matchedKey) {
-                            sizeStock = parseInt(prodRow.size_stock[matchedKey], 10);
+                    if (resolvedPv) {
+                        if (resolvedPv.overallOptionStock <= 0 || resolvedPv.availableForSize <= 0) {
+                            throw new Error(`${resolvedPv.pieceLabel} in size "${itemSize || 'M'}" for "${prodRow.title || item.name}" is out of stock.`);
                         }
-                    }
+                        if (qty > resolvedPv.availableForSize) {
+                            throw new Error(`Insufficient stock for ${resolvedPv.pieceLabel} of "${prodRow.title || item.name}" in size "${itemSize}". Only ${resolvedPv.availableForSize} unit(s) available.`);
+                        }
+                    } else {
+                        let overallStock = parseInt(prodRow.stock_quantity ?? prodRow.quantity ?? 0, 10);
+                        if (prodRow.size_stock && typeof prodRow.size_stock === 'object') {
+                            const sumSizeStock = Object.values(prodRow.size_stock).reduce((acc, v) => acc + (parseInt(v, 10) || 0), 0);
+                            if (sumSizeStock > 0 && overallStock <= 0) {
+                                overallStock = sumSizeStock;
+                            }
+                        }
 
-                    if (sizeStock !== null) {
-                        if (sizeStock <= 0) {
-                            throw new Error(`Size "${itemSize}" for "${prodRow.title || item.name}" is out of stock.`);
+                        if (overallStock <= 0) {
+                            throw new Error(`Product "${prodRow.title || item.name}" is currently out of stock.`);
                         }
-                        if (qty > sizeStock) {
-                            throw new Error(`Insufficient stock for "${prodRow.title || item.name}" in size "${itemSize}". Only ${sizeStock} unit(s) available.`);
+
+                        // Check size-specific stock if size is provided
+                        let sizeStock = null;
+                        if (prodRow.size_stock && typeof prodRow.size_stock === 'object' && itemSize) {
+                            const matchedKey = Object.keys(prodRow.size_stock).find(
+                                k => k.trim().toUpperCase() === itemSize.toUpperCase()
+                            );
+                            if (matchedKey) {
+                                sizeStock = parseInt(prodRow.size_stock[matchedKey], 10);
+                            }
                         }
-                    } else if (qty > overallStock) {
-                        throw new Error(`Insufficient stock for "${prodRow.title || item.name}". Only ${overallStock} unit(s) available.`);
+
+                        if (sizeStock !== null) {
+                            if (sizeStock <= 0) {
+                                throw new Error(`Size "${itemSize}" for "${prodRow.title || item.name}" is out of stock.`);
+                            }
+                            if (qty > sizeStock) {
+                                throw new Error(`Insufficient stock for "${prodRow.title || item.name}" in size "${itemSize}". Only ${sizeStock} unit(s) available.`);
+                            }
+                        } else if (qty > overallStock) {
+                            throw new Error(`Insufficient stock for "${prodRow.title || item.name}". Only ${overallStock} unit(s) available.`);
+                        }
                     }
                 }
 
@@ -329,6 +359,8 @@ exports.createOrder = async (orderData) => {
                     product_id: validProductId,
                     id: validProductId,
                     price: realPrice,
+                    pieceOption: resolvedPv ? resolvedPv.pieceOption : normalizePieceOption(reqPieceOpt),
+                    piece_option: resolvedPv ? resolvedPv.pieceOption : normalizePieceOption(reqPieceOpt),
                     quantity: qty,
                     category_id: prodRow?.category_id,
                     brand_id: prodRow?.brand
@@ -535,42 +567,73 @@ exports.createOrder = async (orderData) => {
         }
 
         // ── STEP 4: Insert order items + update stock ──────────────────────────
-        for (const item of items) {
+        const itemsToPersist = verifiedOrderItems.length > 0 ? verifiedOrderItems : items;
+        for (const item of itemsToPersist) {
             const validProductId = await resolveDbProductId(client, item.id || item.productId, item.name);
 
             const itemSize = item.size || item.selectedSize || 'M';
+            const itemPieceOption = normalizePieceOption(item.pieceOption || item.piece_option || '') || null;
             await client.query(
-                `INSERT INTO order_items (order_id, product_id, name, price, quantity, image, size, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
-                [order.id, validProductId, item.name, item.price, item.quantity, item.image, itemSize]
+                `INSERT INTO order_items (order_id, product_id, name, price, quantity, image, size, piece_option, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+                [order.id, validProductId, item.name, item.price, item.quantity, item.image, itemSize, itemPieceOption]
             );
 
-            // Fetch current size_stock to atomically update size-specific quantity
+            // Fetch current size_stock & piece_variants to atomically update size-specific quantity
             const prodStockRes = await client.query(
-                `SELECT size_stock, stock_quantity FROM products WHERE product_id::text = $1::text LIMIT 1 FOR UPDATE`,
+                `SELECT size_stock, stock_quantity, piece_variants FROM products WHERE product_id::text = $1::text LIMIT 1 FOR UPDATE`,
                 [String(validProductId)]
             );
-            const currentSizeStock = prodStockRes.rows[0]?.size_stock || {};
-            let updatedSizeStock = { ...currentSizeStock };
-            const matchedKey = Object.keys(updatedSizeStock).find(
-                k => k.trim().toUpperCase() === itemSize.trim().toUpperCase()
-            );
-            if (matchedKey) {
-                const currentVal = parseInt(updatedSizeStock[matchedKey], 10) || 0;
-                updatedSizeStock[matchedKey] = Math.max(0, currentVal - item.quantity);
-            }
+            const stockRow = prodStockRes.rows[0] || {};
+            const resolvedPv = itemPieceOption
+                ? resolvePieceVariantForProduct(stockRow, itemPieceOption, itemSize)
+                : null;
 
-            const stockUpdateResult = await client.query(
-                `UPDATE products
-                 SET stock_quantity = GREATEST(0, COALESCE(stock_quantity, 0) - $2),
-                     quantity       = GREATEST(0, COALESCE(quantity, 0) - $2),
-                     size_stock     = $3::jsonb,
-                     instock        = (CASE WHEN GREATEST(0, COALESCE(stock_quantity, 0) - $2) > 0 THEN true ELSE false END),
-                     updated_at     = NOW()
-                 WHERE product_id::text = $1::text AND COALESCE(stock_quantity, 0) >= $2
-                 RETURNING stock_quantity`,
-                [String(validProductId), item.quantity, JSON.stringify(updatedSizeStock)]
-            );
+            let stockUpdateResult;
+            if (resolvedPv && resolvedPv.pieceVariants?.options?.[resolvedPv.pieceOption]) {
+                const updatedPv = JSON.parse(JSON.stringify(resolvedPv.pieceVariants));
+                const optStock = updatedPv.options[resolvedPv.pieceOption].sizeStock || {};
+                const mKey = Object.keys(optStock).find((k) => k.trim().toUpperCase() === itemSize.trim().toUpperCase());
+                if (mKey) {
+                    optStock[mKey] = Math.max(0, (parseInt(optStock[mKey], 10) || 0) - item.quantity);
+                }
+                updatedPv.options[resolvedPv.pieceOption].sizeStock = optStock;
+                const newTotalPvStock = computePieceVariantsTotalStock(updatedPv) ?? 0;
+
+                stockUpdateResult = await client.query(
+                    `UPDATE products
+                     SET stock_quantity = $2,
+                         quantity       = $2,
+                         piece_variants = $3::jsonb,
+                         instock        = ($2 > 0),
+                         updated_at     = NOW()
+                     WHERE product_id::text = $1::text
+                     RETURNING stock_quantity`,
+                    [String(validProductId), newTotalPvStock, JSON.stringify(updatedPv)]
+                );
+            } else {
+                const currentSizeStock = stockRow.size_stock || {};
+                let updatedSizeStock = { ...currentSizeStock };
+                const matchedKey = Object.keys(updatedSizeStock).find(
+                    k => k.trim().toUpperCase() === itemSize.trim().toUpperCase()
+                );
+                if (matchedKey) {
+                    const currentVal = parseInt(updatedSizeStock[matchedKey], 10) || 0;
+                    updatedSizeStock[matchedKey] = Math.max(0, currentVal - item.quantity);
+                }
+
+                stockUpdateResult = await client.query(
+                    `UPDATE products
+                     SET stock_quantity = GREATEST(0, COALESCE(stock_quantity, 0) - $2),
+                         quantity       = GREATEST(0, COALESCE(quantity, 0) - $2),
+                         size_stock     = $3::jsonb,
+                         instock        = (CASE WHEN GREATEST(0, COALESCE(stock_quantity, 0) - $2) > 0 THEN true ELSE false END),
+                         updated_at     = NOW()
+                     WHERE product_id::text = $1::text AND COALESCE(stock_quantity, 0) >= $2
+                     RETURNING stock_quantity`,
+                    [String(validProductId), item.quantity, JSON.stringify(updatedSizeStock)]
+                );
+            }
 
             if (stockUpdateResult.rows.length === 0) {
                 throw new Error(`Insufficient stock for "${item.name}". Only ${item.quantity} or fewer units are available.`);
@@ -587,7 +650,7 @@ exports.createOrder = async (orderData) => {
         // ── STEP 5: Clear cart ─────────────────────────────────────────────────
         // For COD orders, clear both cart base table and cart_items view immediately.
         // For online payments, cart is preserved until verification or frontend clearCart.
-        if (paymentMethod === 'cod') {
+        if (isCodPayment) {
             try {
                 await client.query(`DELETE FROM cart WHERE user_id = $1`, [userId]);
                 await client.query(`DELETE FROM cart_items WHERE user_id = $1`, [userId]);
@@ -601,9 +664,12 @@ exports.createOrder = async (orderData) => {
 
         // Trigger Workflow 1: Order Confirmation Email (strictly separated, asynchronous, non-blocking)
         // For COD orders, send confirmation immediately. For online orders, confirmation is sent after successful payment verification.
-        if (paymentMethod === 'cod') {
+        if (isCodPayment) {
             orderEmailService.sendOrderConfirmationWorkflow(order.id).catch(emailErr => {
                 console.error(`[OrderService] Order confirmation email trigger error for ${order.id}:`, emailErr.message);
+            });
+            orderEmailService.sendOwnerOrderNotificationWorkflow(order.id).catch(emailErr => {
+                console.error(`[OrderService] Owner parcel email trigger error for ${order.id}:`, emailErr.message);
             });
         }
 
@@ -1372,7 +1438,17 @@ exports.requestReturnReplace = async (orderId, userOrId, data) => {
         }
 
         await client.query('COMMIT');
-        return await exports.getOrderById(order.id);
+        const updatedOrder = await exports.getOrderById(order.id);
+        orderEmailService.sendOwnerRequestNotificationWorkflow({
+            requestType: data?.requestType || data?.type || 'RETURN / EXCHANGE REQUEST',
+            order: updatedOrder,
+            reason: data?.reason || data?.comments || '',
+            subjectSuffix: data?.replacementSize ? `Size: ${data.replacementSize}` : '',
+            refundNote: data?.refundMethod || (data?.bankAccountNumber ? 'Bank / UPI refund details submitted' : '')
+        }).catch(emailErr => {
+            console.error(`[OrderService] Owner return/exchange request email error for ${order.id}:`, emailErr.message);
+        });
+        return updatedOrder;
     } catch (error) {
         await client.query('ROLLBACK');
         throw error;
@@ -1568,7 +1644,18 @@ exports.requestItemCancellation = async (orderId, userOrId, data, isAdmin = fals
         }
 
         await client.query('COMMIT');
-        return await exports.getOrderById(orderId);
+        const updatedOrder = await exports.getOrderById(orderId);
+        if (!isAdmin) {
+            orderEmailService.sendOwnerRequestNotificationWorkflow({
+                requestType: 'CANCELLATION REQUEST',
+                order: updatedOrder,
+                reason: data?.reason || data?.cancellationReason || '',
+                refundNote: data?.refundMethod || (data?.bankAccountNumber ? 'Bank / UPI refund details submitted' : '')
+            }).catch(emailErr => {
+                console.error(`[OrderService] Owner cancellation request email error for ${orderId}:`, emailErr.message);
+            });
+        }
+        return updatedOrder;
     } catch (error) {
         await client.query('ROLLBACK');
         throw error;
