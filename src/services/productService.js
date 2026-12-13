@@ -318,14 +318,14 @@ exports.getAllProducts = async (page, limit, active, search, category_id, brand_
         if (tokens.length > 1) {
             const tokenClauses = tokens.map((_, i) => {
                 const idx = paramIdx + i;
-                return `(p.title ILIKE $${idx} OR p.description ILIKE $${idx} OR c.name ILIKE $${idx} OR sc.name ILIKE $${idx} OR p.style_code ILIKE $${idx} OR b.name ILIKE $${idx} OR p.brand ILIKE $${idx})`;
+                return `(p.title ILIKE $${idx} OR p.description ILIKE $${idx} OR c.name ILIKE $${idx} OR sc.name ILIKE $${idx} OR p.style_code ILIKE $${idx} OR p.product_id::text ILIKE $${idx} OR b.name ILIKE $${idx} OR p.brand ILIKE $${idx})`;
             });
             whereClauses.push(`(${tokenClauses.join(' AND ')} OR p.title ILIKE $${paramIdx + tokens.length} OR c.name ILIKE $${paramIdx + tokens.length})`);
             tokens.forEach(t => params.push(`%${t}%`));
             params.push(`%${search.trim()}%`);
             paramIdx += tokens.length + 1;
         } else {
-            whereClauses.push(`(p.title ILIKE $${paramIdx} OR p.description ILIKE $${paramIdx} OR c.name ILIKE $${paramIdx} OR sc.name ILIKE $${paramIdx} OR p.style_code ILIKE $${paramIdx} OR b.name ILIKE $${paramIdx} OR p.brand ILIKE $${paramIdx})`);
+            whereClauses.push(`(p.title ILIKE $${paramIdx} OR p.description ILIKE $${paramIdx} OR c.name ILIKE $${paramIdx} OR sc.name ILIKE $${paramIdx} OR p.style_code ILIKE $${paramIdx} OR p.product_id::text ILIKE $${paramIdx} OR b.name ILIKE $${paramIdx} OR p.brand ILIKE $${paramIdx})`);
             params.push(`%${tokens[0] || search.trim()}%`);
             paramIdx++;
         }
@@ -425,7 +425,104 @@ exports.getAllProducts = async (page, limit, active, search, category_id, brand_
     return result.rows.map(mapProduct);
 };
 
-exports.getProductById = async (id) => {
+const createValidationError = (message, statusCode = 400) => {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+};
+
+// Parse, deduplicate, and validate reference product IDs against existing DB products.
+const validateReferenceProductIds = async (rawIds, selfDbProductId = null, db = pool) => {
+    let parsed = rawIds;
+    if (typeof parsed === 'string') {
+        try {
+            parsed = JSON.parse(parsed);
+        } catch (e) {
+            throw createValidationError('referenceProductIds must be a valid array of product IDs.', 400);
+        }
+    }
+    if (!Array.isArray(parsed)) {
+        throw createValidationError('referenceProductIds must be an array of product IDs.', 400);
+    }
+
+    const uniqueIds = [];
+    const seen = new Set();
+
+    for (const item of parsed) {
+        if (item === null || item === undefined || String(item).trim() === '') continue;
+        const resolved = resolveDbProductId(item);
+        const numId = Number(resolved);
+        if (!Number.isInteger(numId) || numId <= 0) {
+            throw createValidationError(`Invalid reference product ID: ${item}`, 400);
+        }
+        if (selfDbProductId !== null && numId === Number(selfDbProductId)) {
+            throw createValidationError('A product cannot be linked to itself as a reference product.', 400);
+        }
+        if (!seen.has(numId)) {
+            seen.add(numId);
+            uniqueIds.push(numId);
+        }
+    }
+
+    if (uniqueIds.length === 0) return [];
+
+    const existingRes = await db.query(
+        'SELECT product_id FROM products WHERE product_id = ANY($1::integer[])',
+        [uniqueIds]
+    );
+    const existingSet = new Set(existingRes.rows.map(r => Number(r.product_id)));
+    const missing = uniqueIds.filter(refId => !existingSet.has(refId));
+    if (missing.length > 0) {
+        throw createValidationError(`Referenced product(s) do not exist: ${missing.join(', ')}`, 400);
+    }
+
+    return uniqueIds;
+};
+
+// Replace all outgoing reference links for a product inside an active transaction/client.
+const syncProductReferences = async (db, dbProductId, verifiedRefIds) => {
+    await db.query('DELETE FROM product_references WHERE product_id = $1::integer', [dbProductId]);
+    if (!Array.isArray(verifiedRefIds) || verifiedRefIds.length === 0) return;
+
+    const orders = verifiedRefIds.map((_, idx) => idx);
+    await db.query(
+        `INSERT INTO product_references (product_id, reference_product_id, display_order)
+         SELECT $1::integer, ref_id, ord
+         FROM UNNEST($2::integer[], $3::integer[]) AS t(ref_id, ord)
+         ON CONFLICT (product_id, reference_product_id) DO UPDATE SET display_order = EXCLUDED.display_order`,
+        [dbProductId, verifiedRefIds, orders]
+    );
+};
+
+// Hydrate linked reference products dynamically without duplicating product records.
+const getReferenceProducts = async (dbProductId, { includeInactive = false } = {}) => {
+    if (!dbProductId) return [];
+    try {
+        const activeFilter = includeInactive ? '' : 'AND COALESCE(p.is_active, true) = true';
+        const res = await pool.query(
+            `SELECT p.*, c.name as category_name, b.name as brand_name, sc.name as subcategory_name
+             FROM product_references pr
+             JOIN products p ON p.product_id = pr.reference_product_id
+             LEFT JOIN category c ON p.category_id = c.category_id
+             LEFT JOIN brand b ON (p.brand_id = b.brand_id OR p.brand = b.name OR p.brand = b.brand_id::text)
+             LEFT JOIN subcategory sc ON p.subcategory_id = sc.srno
+             WHERE pr.product_id = $1::integer
+               AND p.product_id <> $1::integer
+               ${activeFilter}
+             ORDER BY pr.display_order ASC, pr.id ASC`,
+            [dbProductId]
+        );
+        return res.rows.map(mapProduct).filter(Boolean);
+    } catch (err) {
+        if (err && err.code === '42P01') {
+            console.warn('[ProductService] product_references table not found yet; returning empty list.');
+            return [];
+        }
+        throw err;
+    }
+};
+
+exports.getProductById = async (id, { includeInactiveRefs = false } = {}) => {
     if (!id || (isNaN(id) && typeof id !== 'string')) {
         return null;
     }
@@ -440,7 +537,17 @@ exports.getProductById = async (id) => {
         : `${BASE_PRODUCT_QUERY} WHERE LOWER(p.url_slug) = LOWER($1) OR p.style_code = $1 OR p.title ILIKE $1`;
 
     const result = await pool.query(query, [isNum ? searchId : cleanLookup]);
-    return result.rows[0] ? mapProduct(result.rows[0]) : null;
+    if (!result.rows[0]) return null;
+
+    // Capture true DB primary key before mapProduct normalizes legacy display IDs
+    const dbProductId = result.rows[0].product_id;
+    const mapped = mapProduct(result.rows[0]);
+    const refProducts = await getReferenceProducts(dbProductId, { includeInactive: includeInactiveRefs });
+    mapped.referenceProducts = refProducts;
+    mapped.reference_products = refProducts;
+    mapped.referenceProductIds = refProducts.map(r => r.id);
+    mapped.reference_product_ids = refProducts.map(r => r.id);
+    return mapped;
 };
 
 exports.getActiveProducts = async () => {
@@ -526,9 +633,26 @@ exports.getRecommendations = async ({ userId, recentlyViewedIds = [], cartProduc
         }
     }
 
+    // Exclusion rule: Exclude products currently linked as Reference Products (shown in Complete the Look)
+    const referencedProductDbIds = new Set();
+    try {
+        const refRes = await pool.query(`SELECT DISTINCT reference_product_id FROM public.product_references`);
+        refRes.rows.forEach(r => {
+            if (r.reference_product_id !== null && r.reference_product_id !== undefined) {
+                referencedProductDbIds.add(Number(r.reference_product_id));
+            }
+        });
+    } catch (e) {
+        if (!e || e.code !== '42P01') {
+            console.error('Error checking reference products for recommendations:', e);
+        }
+    }
+
     const addProducts = (rows) => {
         for (const rawP of rows) {
             if (recommendedList.length >= limit) break;
+            const rawDbId = Number(rawP.product_id ?? rawP.id);
+            if (referencedProductDbIds.has(rawDbId)) continue;
             const mapped = mapProduct(rawP);
             const pId = mapped?.id;
             if (pId && !seenIds.has(pId) && !purchasedProductIds.has(pId) && mapped.active !== false && mapped.inStock !== false && mapped.price > 0 && mapped.name) {
@@ -565,7 +689,7 @@ exports.getRecommendations = async ({ userId, recentlyViewedIds = [], cartProduc
                   p.updated_at DESC NULLS LAST,
                   p.created_at DESC NULLS LAST,
                   p.product_id DESC
-                LIMIT 15
+                LIMIT 30
             `);
             addProducts(adminRecRes.rows);
         } catch (e) {
@@ -619,7 +743,7 @@ exports.getRecommendations = async ({ userId, recentlyViewedIds = [], cartProduc
                 ) oi ON (p.product_id = oi.product_id OR p.id = oi.product_id)
                 WHERE COALESCE(p.is_active, true) = true
                 ORDER BY COALESCE(oi.total_sales, 0) DESC, COALESCE(p.rating, 0) DESC, p.product_id DESC
-                LIMIT 10
+                LIMIT 25
             `);
             addProducts(bestSellerRes.rows);
         } catch (e) {
@@ -634,7 +758,7 @@ exports.getRecommendations = async ({ userId, recentlyViewedIds = [], cartProduc
                 ${BASE_PRODUCT_QUERY}
                 WHERE COALESCE(p.is_active, true) = true
                 ORDER BY COALESCE(p.rating, 0) DESC, p.reviews_count DESC NULLS LAST, p.product_id DESC
-                LIMIT 10
+                LIMIT 25
             `);
             addProducts(mostViewedRes.rows);
         } catch (e) {
@@ -649,7 +773,7 @@ exports.getRecommendations = async ({ userId, recentlyViewedIds = [], cartProduc
                 ${BASE_PRODUCT_QUERY}
                 WHERE COALESCE(p.is_active, true) = true
                 ORDER BY p.updated_at DESC, p.product_id DESC
-                LIMIT 10
+                LIMIT 25
             `);
             addProducts(fallbackRes.rows);
         } catch (e) {
@@ -887,34 +1011,61 @@ exports.createProduct = async (product) => {
     const rawSlugVal = product.urlSlug ?? product.url_slug;
     const urlSlugVal = cleanProductSlug(rawSlugVal) || null;
 
-    const result = await pool.query(
-        `INSERT INTO products 
-        (title, description, short_description, full_description, price, sale_price, category_id, brand, image_url, images, is_featured, is_recommended, is_active, stock_quantity, stock, quantity, instock, sizes, colors, fabric, fit_type, care_instructions, style_code, subcategory_id, specifications, name_options, product_details, size_stock, video_url, tags, occasion, fabric_slug, new_arrival, color_images, meta_title, meta_description, image_alt, url_slug, created_at, updated_at) 
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25::jsonb, $26::jsonb, $27, $28::text[], $29, $30, $31, $32::jsonb, $33, $34, $35, $36, NOW(), NOW()) 
-        RETURNING *`,
-        [
-            productTitle, description || '', shortDesc, fullDesc, currPrice, origPrice, parsedCatId,
-            brand || 'House of Urvaah', imgUrl, imgList, isFeatured, recVal, activeVal !== false,
-            stockQty, initialInStock, cleanSizes.length > 0 ? cleanSizes : ['XS', 'S', 'M', 'L'],
-            allowedColors,
-            fabric || '', fit_type || '', careInst, style_code || '', parsedSubcatId,
-            JSON.stringify(specsVal),
-            JSON.stringify(nameOptsVal),
-            JSON.stringify(prodDetailsVal),
-            JSON.stringify(sizeStockVal || {}),
-            productVideo,
-            cleanTagList(product.tags) || [],
-            cleanOccasion(product.occasion) || null,
-            cleanFabricSlug(product.fabric_slug ?? product.fabricSlug) || null,
-            cleanNewArrival(product.new_arrival),
-            JSON.stringify(cleanColorImages),
-            metaTitleVal,
-            metaDescVal,
-            imageAltVal,
-            urlSlugVal
-        ]
-    );
-    return mapProduct(result.rows[0]);
+    const rawRefIds = product.referenceProductIds !== undefined ? product.referenceProductIds : product.reference_product_ids;
+    const hasReferenceUpdate = rawRefIds !== undefined;
+    const verifiedRefIds = hasReferenceUpdate ? await validateReferenceProductIds(rawRefIds, null) : [];
+
+    const client = await pool.connect();
+    let createdRow;
+    try {
+        await client.query('BEGIN');
+        const result = await client.query(
+            `INSERT INTO products 
+            (title, description, short_description, full_description, price, sale_price, category_id, brand, image_url, images, is_featured, is_recommended, is_active, stock_quantity, stock, quantity, instock, sizes, colors, fabric, fit_type, care_instructions, style_code, subcategory_id, specifications, name_options, product_details, size_stock, video_url, tags, occasion, fabric_slug, new_arrival, color_images, meta_title, meta_description, image_alt, url_slug, created_at, updated_at) 
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25::jsonb, $26::jsonb, $27, $28::text[], $29, $30, $31, $32::jsonb, $33, $34, $35, $36, NOW(), NOW()) 
+            RETURNING *`,
+            [
+                productTitle, description || '', shortDesc, fullDesc, currPrice, origPrice, parsedCatId,
+                brand || 'House of Urvaah', imgUrl, imgList, isFeatured, recVal, activeVal !== false,
+                stockQty, initialInStock, cleanSizes.length > 0 ? cleanSizes : ['XS', 'S', 'M', 'L'],
+                allowedColors,
+                fabric || '', fit_type || '', careInst, style_code || '', parsedSubcatId,
+                JSON.stringify(specsVal),
+                JSON.stringify(nameOptsVal),
+                JSON.stringify(prodDetailsVal),
+                JSON.stringify(sizeStockVal || {}),
+                productVideo,
+                cleanTagList(product.tags) || [],
+                cleanOccasion(product.occasion) || null,
+                cleanFabricSlug(product.fabric_slug ?? product.fabricSlug) || null,
+                cleanNewArrival(product.new_arrival),
+                JSON.stringify(cleanColorImages),
+                metaTitleVal,
+                metaDescVal,
+                imageAltVal,
+                urlSlugVal
+            ]
+        );
+        createdRow = result.rows[0];
+        if (hasReferenceUpdate && createdRow?.product_id) {
+            await syncProductReferences(client, createdRow.product_id, verifiedRefIds);
+        }
+        await client.query('COMMIT');
+    } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+    } finally {
+        client.release();
+    }
+
+    const createdDbId = createdRow.product_id;
+    const mapped = mapProduct(createdRow);
+    const refProducts = await getReferenceProducts(createdDbId, { includeInactive: true });
+    mapped.referenceProducts = refProducts;
+    mapped.reference_products = refProducts;
+    mapped.referenceProductIds = refProducts.map(r => r.id);
+    mapped.reference_product_ids = refProducts.map(r => r.id);
+    return mapped;
 };
 
 exports.updateProduct = async (id, product) => {
@@ -1039,105 +1190,127 @@ exports.updateProduct = async (id, product) => {
     const hasUrlSlugUpdate = (product.urlSlug !== undefined || product.url_slug !== undefined);
     const urlSlugVal = hasUrlSlugUpdate ? (cleanProductSlug(product.urlSlug ?? product.url_slug) ?? '') : '';
 
-    const result = await pool.query(
-        `UPDATE products 
-        SET title = COALESCE($2, title),
-            description = COALESCE($3, description),
-            short_description = COALESCE($4, short_description),
-            full_description = COALESCE($5, full_description),
-            price = COALESCE($6, price),
-            sale_price = COALESCE($7, sale_price),
-            category_id = COALESCE($8, category_id),
-            brand = COALESCE($9, brand),
-            image_url = COALESCE($10, image_url),
-            images = COALESCE($11, images),
-            is_featured = COALESCE($12, is_featured),
-            is_recommended = COALESCE($13, is_recommended),
-            is_active = COALESCE($14, is_active),
-            stock_quantity = COALESCE($15, stock_quantity),
-            stock = COALESCE($15, stock),
-            quantity = COALESCE($15, quantity),
-            instock = CASE
-                WHEN $26::boolean IS NOT NULL THEN $26::boolean
-                WHEN $15::integer IS NOT NULL THEN ($15::integer > 0)
-                ELSE instock
-            END,
-            sizes = COALESCE($16, sizes),
-            colors = COALESCE($17, colors),
-            fabric = COALESCE($18, fabric),
-            fit_type = COALESCE($19, fit_type),
-            care_instructions = COALESCE($20, care_instructions),
-            style_code = COALESCE($21, style_code),
-            subcategory_id = COALESCE($22, subcategory_id),
-            specifications = COALESCE($23::jsonb, specifications),
-            name_options = COALESCE($24::jsonb, name_options),
-            product_details = COALESCE($25::jsonb, product_details),
-            size_stock = COALESCE($27::jsonb, size_stock),
-            video_url = CASE WHEN $28::boolean THEN $29 ELSE video_url END,
-            tags = COALESCE($30::text[], tags),
-            occasion = CASE WHEN $31::boolean THEN NULLIF($32, '') ELSE occasion END,
-            fabric_slug = CASE WHEN $33::boolean THEN NULLIF($34, '') ELSE fabric_slug END,
-            new_arrival = CASE WHEN $35::boolean THEN $36::boolean ELSE new_arrival END,
-            color_images = CASE WHEN $37::boolean THEN $38::jsonb ELSE color_images END,
-            meta_title = CASE WHEN $39::boolean THEN NULLIF($40, '') ELSE meta_title END,
-            meta_description = CASE WHEN $41::boolean THEN NULLIF($42, '') ELSE meta_description END,
-            image_alt = CASE WHEN $43::boolean THEN NULLIF($44, '') ELSE image_alt END,
-            url_slug = CASE WHEN $45::boolean THEN NULLIF($46, '') ELSE url_slug END,
-            updated_at = NOW()
-        WHERE product_id = $1::integer OR id = $1::integer
-        RETURNING *`,
-        [
-            targetId,
-            productTitle !== undefined ? productTitle : null,
-            description !== undefined ? description : null,
-            shortDesc !== undefined ? shortDesc : null,
-            fullDesc !== undefined ? fullDesc : null,
-            currPrice !== undefined && !isNaN(currPrice) ? currPrice : null,
-            origPrice !== undefined && !isNaN(origPrice) ? origPrice : null,
-            parsedCatId !== undefined && !isNaN(parsedCatId) ? parsedCatId : null,
-            brand !== undefined ? brand : null,
-            imgUrl !== undefined ? imgUrl : null,
-            imgList !== undefined ? imgList : null,
-            isFeatured !== undefined ? isFeatured : null,
-            recVal !== undefined ? recVal : null,
-            activeVal !== undefined ? activeVal : null,
-            stockQty !== undefined && !isNaN(stockQty) ? stockQty : null,
-            cleanSizes !== undefined ? (cleanSizes.length > 0 ? cleanSizes : ['XS', 'S', 'M', 'L']) : null,
-            finalColorsParam !== null ? finalColorsParam : (colors !== undefined ? colors : null),
-            fabric !== undefined ? fabric : null,
-            fit_type !== undefined ? fit_type : null,
-            careInst !== undefined ? careInst : null,
-            style_code !== undefined ? style_code : null,
-            parsedSubcatId !== undefined && !isNaN(parsedSubcatId) ? parsedSubcatId : null,
-            specsVal !== undefined ? JSON.stringify(specsVal) : null,
-            nameOptsVal !== undefined ? JSON.stringify(nameOptsVal) : null,
-            prodDetailsVal !== undefined ? JSON.stringify(prodDetailsVal) : null,
-            inStockVal !== undefined ? inStockVal : null,
-            sizeStockParam !== undefined ? sizeStockParam : null,
-            hasVideoUpdate,
-            cleanVideo,
-            cleanTagList(product.tags) ?? null,
-            product.occasion !== undefined,
-            cleanOccasion(product.occasion) ?? '',
-            (product.fabric_slug ?? product.fabricSlug) !== undefined,
-            cleanFabricSlug(product.fabric_slug ?? product.fabricSlug) ?? '',
-            product.new_arrival !== undefined,
-            cleanNewArrival(product.new_arrival),
-            hasColorImagesUpdate,
-            JSON.stringify(cleanColorImages),
-            hasMetaTitleUpdate,
-            metaTitleVal,
-            hasMetaDescUpdate,
-            metaDescVal,
-            hasImageAltUpdate,
-            imageAltVal,
-            hasUrlSlugUpdate,
-            urlSlugVal
-        ]
-    );
+    const rawRefIds = product.referenceProductIds !== undefined ? product.referenceProductIds : product.reference_product_ids;
+    const hasReferenceUpdate = rawRefIds !== undefined;
+    const verifiedRefIds = hasReferenceUpdate ? await validateReferenceProductIds(rawRefIds, targetId) : null;
 
-    if (result.rows[0]) {
-        const updatedRow = result.rows[0];
+    const client = await pool.connect();
+    let updatedRow = null;
+    try {
+        await client.query('BEGIN');
+        const result = await client.query(
+            `UPDATE products 
+            SET title = COALESCE($2, title),
+                description = COALESCE($3, description),
+                short_description = COALESCE($4, short_description),
+                full_description = COALESCE($5, full_description),
+                price = COALESCE($6, price),
+                sale_price = COALESCE($7, sale_price),
+                category_id = COALESCE($8, category_id),
+                brand = COALESCE($9, brand),
+                image_url = COALESCE($10, image_url),
+                images = COALESCE($11, images),
+                is_featured = COALESCE($12, is_featured),
+                is_recommended = COALESCE($13, is_recommended),
+                is_active = COALESCE($14, is_active),
+                stock_quantity = COALESCE($15, stock_quantity),
+                stock = COALESCE($15, stock),
+                quantity = COALESCE($15, quantity),
+                instock = CASE
+                    WHEN $26::boolean IS NOT NULL THEN $26::boolean
+                    WHEN $15::integer IS NOT NULL THEN ($15::integer > 0)
+                    ELSE instock
+                END,
+                sizes = COALESCE($16, sizes),
+                colors = COALESCE($17, colors),
+                fabric = COALESCE($18, fabric),
+                fit_type = COALESCE($19, fit_type),
+                care_instructions = COALESCE($20, care_instructions),
+                style_code = COALESCE($21, style_code),
+                subcategory_id = COALESCE($22, subcategory_id),
+                specifications = COALESCE($23::jsonb, specifications),
+                name_options = COALESCE($24::jsonb, name_options),
+                product_details = COALESCE($25::jsonb, product_details),
+                size_stock = COALESCE($27::jsonb, size_stock),
+                video_url = CASE WHEN $28::boolean THEN $29 ELSE video_url END,
+                tags = COALESCE($30::text[], tags),
+                occasion = CASE WHEN $31::boolean THEN NULLIF($32, '') ELSE occasion END,
+                fabric_slug = CASE WHEN $33::boolean THEN NULLIF($34, '') ELSE fabric_slug END,
+                new_arrival = CASE WHEN $35::boolean THEN $36::boolean ELSE new_arrival END,
+                color_images = CASE WHEN $37::boolean THEN $38::jsonb ELSE color_images END,
+                meta_title = CASE WHEN $39::boolean THEN NULLIF($40, '') ELSE meta_title END,
+                meta_description = CASE WHEN $41::boolean THEN NULLIF($42, '') ELSE meta_description END,
+                image_alt = CASE WHEN $43::boolean THEN NULLIF($44, '') ELSE image_alt END,
+                url_slug = CASE WHEN $45::boolean THEN NULLIF($46, '') ELSE url_slug END,
+                updated_at = NOW()
+            WHERE product_id = $1::integer OR id = $1::integer
+            RETURNING *`,
+            [
+                targetId,
+                productTitle !== undefined ? productTitle : null,
+                description !== undefined ? description : null,
+                shortDesc !== undefined ? shortDesc : null,
+                fullDesc !== undefined ? fullDesc : null,
+                currPrice !== undefined && !isNaN(currPrice) ? currPrice : null,
+                origPrice !== undefined && !isNaN(origPrice) ? origPrice : null,
+                parsedCatId !== undefined && !isNaN(parsedCatId) ? parsedCatId : null,
+                brand !== undefined ? brand : null,
+                imgUrl !== undefined ? imgUrl : null,
+                imgList !== undefined ? imgList : null,
+                isFeatured !== undefined ? isFeatured : null,
+                recVal !== undefined ? recVal : null,
+                activeVal !== undefined ? activeVal : null,
+                stockQty !== undefined && !isNaN(stockQty) ? stockQty : null,
+                cleanSizes !== undefined ? (cleanSizes.length > 0 ? cleanSizes : ['XS', 'S', 'M', 'L']) : null,
+                finalColorsParam !== null ? finalColorsParam : (colors !== undefined ? colors : null),
+                fabric !== undefined ? fabric : null,
+                fit_type !== undefined ? fit_type : null,
+                careInst !== undefined ? careInst : null,
+                style_code !== undefined ? style_code : null,
+                parsedSubcatId !== undefined && !isNaN(parsedSubcatId) ? parsedSubcatId : null,
+                specsVal !== undefined ? JSON.stringify(specsVal) : null,
+                nameOptsVal !== undefined ? JSON.stringify(nameOptsVal) : null,
+                prodDetailsVal !== undefined ? JSON.stringify(prodDetailsVal) : null,
+                inStockVal !== undefined ? inStockVal : null,
+                sizeStockParam !== undefined ? sizeStockParam : null,
+                hasVideoUpdate,
+                cleanVideo,
+                cleanTagList(product.tags) ?? null,
+                product.occasion !== undefined,
+                cleanOccasion(product.occasion) ?? '',
+                (product.fabric_slug ?? product.fabricSlug) !== undefined,
+                cleanFabricSlug(product.fabric_slug ?? product.fabricSlug) ?? '',
+                product.new_arrival !== undefined,
+                cleanNewArrival(product.new_arrival),
+                hasColorImagesUpdate,
+                JSON.stringify(cleanColorImages),
+                hasMetaTitleUpdate,
+                metaTitleVal,
+                hasMetaDescUpdate,
+                metaDescVal,
+                hasImageAltUpdate,
+                imageAltVal,
+                hasUrlSlugUpdate,
+                urlSlugVal
+            ]
+        );
+
+        updatedRow = result.rows[0] || null;
+        if (updatedRow && hasReferenceUpdate) {
+            if (verifiedRefIds.includes(Number(updatedRow.product_id))) {
+                throw createValidationError('A product cannot be linked to itself as a reference product.', 400);
+            }
+            await syncProductReferences(client, updatedRow.product_id, verifiedRefIds);
+        }
+        await client.query('COMMIT');
+    } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+    } finally {
+        client.release();
+    }
+
+    if (updatedRow) {
         const newStock = (updatedRow.is_active === false)
             ? 0
             : (updatedRow.stock_quantity ?? updatedRow.quantity ?? 0);
@@ -1157,7 +1330,15 @@ exports.updateProduct = async (id, product) => {
         });
     }
 
-    return result.rows[0] ? mapProduct(result.rows[0]) : null;
+    if (!updatedRow) return null;
+    const updatedDbId = updatedRow.product_id;
+    const mapped = mapProduct(updatedRow);
+    const refProducts = await getReferenceProducts(updatedDbId, { includeInactive: true });
+    mapped.referenceProducts = refProducts;
+    mapped.reference_products = refProducts;
+    mapped.referenceProductIds = refProducts.map(r => r.id);
+    mapped.reference_product_ids = refProducts.map(r => r.id);
+    return mapped;
 };
 
 exports.deleteProduct = async (id) => {

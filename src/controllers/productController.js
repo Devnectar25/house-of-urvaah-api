@@ -16,7 +16,8 @@ exports.getProducts = async (req, res) => {
 exports.getProduct = async (req, res) => {
     try {
         const id = req.params.id;
-        const data = await productService.getProductById(id);
+        const includeInactiveRefs = req.query.includeInactiveRefs === 'true';
+        const data = await productService.getProductById(id, { includeInactiveRefs });
 
         if (!data) {
             return res.status(404).json({ success: false, message: "Not Found" });
@@ -97,7 +98,8 @@ exports.createProduct = async (req, res) => {
         res.status(201).json({ success: true, data });
     } catch (error) {
         console.error("Error in createProduct:", error);
-        res.status(500).json({ success: false, error: error.message });
+        const status = error.statusCode || 500;
+        res.status(status).json({ success: false, message: error.message, error: error.message });
     }
 };
 
@@ -128,7 +130,8 @@ exports.updateProduct = async (req, res) => {
         res.json({ success: true, data });
     } catch (error) {
         console.error("Error in updateProduct:", error);
-        res.status(500).json({ success: false, error: error.message });
+        const status = error.statusCode || 500;
+        res.status(status).json({ success: false, message: error.message, error: error.message });
     }
 };
 
