@@ -166,6 +166,9 @@ exports.verifyPayment = async (verificationData, internalOrderId, userId) => {
             orderEmailService.sendOrderConfirmationWorkflow(targetOrderId).catch(e => {
                 console.error('[PaymentService] Order confirmation email workflow error:', e.message);
             });
+            orderEmailService.sendOwnerOrderNotificationWorkflow(targetOrderId).catch(e => {
+                console.error('[PaymentService] Owner parcel email workflow error:', e.message);
+            });
         }
 
         return { success: true, order: orderRow };
@@ -304,6 +307,9 @@ exports.handleWebhook = async (payload, signature) => {
                 const targetOrder = orderRes.rows[0];
                 orderEmailService.sendOrderConfirmationWorkflow(targetOrder.id).catch(e => {
                     console.error('[Webhook] Order confirmation email error:', e.message);
+                });
+                orderEmailService.sendOwnerOrderNotificationWorkflow(targetOrder.id).catch(e => {
+                    console.error('[Webhook] Owner parcel email error:', e.message);
                 });
             }
         } catch (error) {
