@@ -417,12 +417,24 @@ exports.updateDualCampaignCard = async (req, res) => {
 // 3. TRENDING ON THE GRAM
 // ==========================================
 
+let trendingGramMoreInfoColEnsured = false;
+const ensureTrendingGramMoreInfoColumn = async () => {
+  if (trendingGramMoreInfoColEnsured) return;
+  try {
+    await pool.query(`ALTER TABLE ui_trending_gram ADD COLUMN IF NOT EXISTS more_info_url TEXT`);
+    trendingGramMoreInfoColEnsured = true;
+  } catch (err) {
+    console.warn('[UI] Could not ensure more_info_url column on ui_trending_gram:', err.message);
+  }
+};
+
 // Public GET
 exports.getPublicTrendingGram = async (req, res) => {
   try {
+    await ensureTrendingGramMoreInfoColumn();
     const result = await pool.query(
       `SELECT id, title, image, media_type, caption, post_link, display_order,
-              product_image, product_id, product_name, product_price, product_gallery
+              product_image, product_id, product_name, product_price, product_gallery, more_info_url
        FROM ui_trending_gram 
        WHERE is_active = true 
        ORDER BY display_order ASC, id ASC`
@@ -437,6 +449,7 @@ exports.getPublicTrendingGram = async (req, res) => {
 // Admin GET all
 exports.getAdminTrendingGram = async (req, res) => {
   try {
+    await ensureTrendingGramMoreInfoColumn();
     const result = await pool.query(`SELECT * FROM ui_trending_gram ORDER BY display_order ASC, id ASC`);
     res.json({ success: true, count: result.rows.length, data: result.rows });
   } catch (error) {
@@ -448,6 +461,7 @@ exports.getAdminTrendingGram = async (req, res) => {
 // Admin Create Post
 exports.createTrendingGramPost = async (req, res) => {
   try {
+    await ensureTrendingGramMoreInfoColumn();
     const {
       title,
       image,
@@ -460,7 +474,8 @@ exports.createTrendingGramPost = async (req, res) => {
       product_id,
       product_name,
       product_price,
-      product_gallery
+      product_gallery,
+      more_info_url
     } = req.body;
 
     if (!image) {
@@ -486,9 +501,9 @@ exports.createTrendingGramPost = async (req, res) => {
     const result = await pool.query(
       `INSERT INTO ui_trending_gram (
          title, image, media_type, caption, post_link, display_order, is_active,
-         product_image, product_id, product_name, product_price, product_gallery
+         product_image, product_id, product_name, product_price, product_gallery, more_info_url
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
        RETURNING *`,
       [
         title || '',
@@ -502,7 +517,8 @@ exports.createTrendingGramPost = async (req, res) => {
         product_id || null,
         product_name || null,
         product_price || null,
-        galleryVal
+        galleryVal,
+        more_info_url ? String(more_info_url).trim() : null
       ]
     );
 
@@ -516,6 +532,7 @@ exports.createTrendingGramPost = async (req, res) => {
 // Admin Update Post
 exports.updateTrendingGramPost = async (req, res) => {
   try {
+    await ensureTrendingGramMoreInfoColumn();
     const { id } = req.params;
     const {
       title,
@@ -529,7 +546,8 @@ exports.updateTrendingGramPost = async (req, res) => {
       product_id,
       product_name,
       product_price,
-      product_gallery
+      product_gallery,
+      more_info_url
     } = req.body;
 
     const existing = await pool.query('SELECT * FROM ui_trending_gram WHERE id = $1', [id]);
@@ -558,6 +576,9 @@ exports.updateTrendingGramPost = async (req, res) => {
     const newProductGallery = product_gallery !== undefined
       ? (Array.isArray(product_gallery) ? JSON.stringify(product_gallery) : (product_gallery ? JSON.stringify([product_gallery]) : null))
       : (current.product_gallery ? JSON.stringify(current.product_gallery) : null);
+    const newMoreInfoUrl = more_info_url !== undefined
+      ? (more_info_url ? String(more_info_url).trim() : null)
+      : current.more_info_url;
 
     const result = await pool.query(
       `UPDATE ui_trending_gram
@@ -573,8 +594,9 @@ exports.updateTrendingGramPost = async (req, res) => {
            product_name = $10,
            product_price = $11,
            product_gallery = $12::jsonb,
+           more_info_url = $13,
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = $13
+       WHERE id = $14
        RETURNING *`,
       [
         title !== undefined ? title : current.title,
@@ -589,6 +611,7 @@ exports.updateTrendingGramPost = async (req, res) => {
         newProductName,
         newProductPrice,
         newProductGallery,
+        newMoreInfoUrl,
         id
       ]
     );
