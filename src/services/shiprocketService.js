@@ -437,10 +437,17 @@ exports.trackShipment = async (awbCode) => {
 
         return {
             success: true,
+            mode: 'demo',
+            is_demo: true,
+            demo_label: 'DEMO TRACKING',
             tracking_data: {
+                mode: 'demo',
+                is_demo: true,
+                demo_label: 'DEMO TRACKING',
                 track_status: 1,
                 shipment_status: 3,
                 current_status: 'IN TRANSIT',
+                courier_name: 'Demo Courier (Mock Mode)',
                 awb_code: cleanAwb,
                 etd: new Date(now.getTime() + 48 * 3600000).toISOString().replace('T', ' ').substring(0, 19),
                 origin: 'House of Urvaah (Mumbai)',
@@ -475,7 +482,7 @@ exports.trackShipment = async (awbCode) => {
         const response = await apiClient('GET', `/courier/track/awb/${cleanAwb}`);
         const realData = response.data?.tracking_data || response.data || {};
         const trackItem = Array.isArray(realData.shipment_track) ? realData.shipment_track[0] : (realData.shipment_track || {});
-        
+
         const rawActivities = realData.shipment_track_activities || realData.scans || [];
         const normalizedScans = rawActivities.map(a => ({
             date: a.date || a['current_timestamp'] || '',
@@ -483,23 +490,30 @@ exports.trackShipment = async (awbCode) => {
             location: a.location || ''
         }));
 
+        const currentStatus = trackItem.current_status || realData.current_status || realData.shipment_status || null;
+
         return {
             success: true,
+            mode: 'live',
+            is_demo: false,
             tracking_data: {
-                track_status: realData.track_status ?? 1,
-                shipment_status: trackItem.current_status || realData.shipment_status || 'IN TRANSIT',
-                current_status: trackItem.current_status || realData.current_status || 'IN TRANSIT',
-                awb_code: cleanAwb,
+                mode: 'live',
+                is_demo: false,
+                track_status: realData.track_status ?? null,
+                shipment_id: trackItem.shipment_id || realData.shipment_id || null,
+                courier_name: trackItem.courier_name || realData.courier_name || null,
+                shipment_status: currentStatus,
+                current_status: currentStatus,
+                current_activity: normalizedScans[0]?.activity || currentStatus || null,
+                awb_code: trackItem.awb_code || realData.awb_code || cleanAwb,
+                pickup_date: trackItem.pickup_date || null,
                 etd: trackItem.etd || realData.etd || null,
-                origin: trackItem.origin || realData.origin || 'House of Urvaah',
-                destination: trackItem.destination || realData.destination || 'Customer Location',
-                scans: normalizedScans.length > 0 ? normalizedScans : [
-                    {
-                        date: new Date().toISOString().replace('T', ' ').substring(0, 16),
-                        activity: trackItem.current_status || 'Tracking Details Received from Courier',
-                        location: trackItem.location || 'Hub'
-                    }
-                ]
+                delivered_date: trackItem.delivered_date || null,
+                last_updated: trackItem.updated_time_stamp || normalizedScans[0]?.date || null,
+                origin: trackItem.origin || realData.origin || null,
+                destination: trackItem.destination || realData.destination || null,
+                scans: normalizedScans,
+                message: realData.error || (!currentStatus && normalizedScans.length === 0 ? 'No live tracking information returned by Shiprocket yet.' : null)
             },
             raw_response: response.data
         };

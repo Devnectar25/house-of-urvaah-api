@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const orderEmailService = require('../services/orderEmailService');
 
 exports.submitContactForm = async (req, res) => {
     const { name, email, phone, subject, message } = req.body;
@@ -34,10 +35,25 @@ exports.submitContactForm = async (req, res) => {
             message.trim()
         ]);
 
+        const createdLead = result.rows[0];
+        orderEmailService.sendOwnerRequestNotificationWorkflow({
+            requestType: 'CUSTOMER INQUIRY',
+            customer: {
+                name: createdLead.name,
+                email: createdLead.email,
+                phone: createdLead.phone
+            },
+            subjectSuffix: createdLead.subject,
+            reason: createdLead.message,
+            toEmail: 'houseofurvaah@yahoo.com'
+        }).catch(emailErr => {
+            console.error('[ContactController] Owner inquiry email error:', emailErr.message);
+        });
+
         res.status(201).json({
             success: true,
             message: "Enquiry submitted successfully",
-            data: result.rows[0]
+            data: createdLead
         });
 
     } catch (err) {

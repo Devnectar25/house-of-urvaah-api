@@ -16,7 +16,8 @@ exports.getProducts = async (req, res) => {
 exports.getProduct = async (req, res) => {
     try {
         const id = req.params.id;
-        const data = await productService.getProductById(id);
+        const includeInactiveRefs = req.query.includeInactiveRefs === 'true';
+        const data = await productService.getProductById(id, { includeInactiveRefs });
 
         if (!data) {
             return res.status(404).json({ success: false, message: "Not Found" });
@@ -97,7 +98,8 @@ exports.createProduct = async (req, res) => {
         res.status(201).json({ success: true, data });
     } catch (error) {
         console.error("Error in createProduct:", error);
-        res.status(500).json({ success: false, error: error.message });
+        const status = error.statusCode || 500;
+        res.status(status).json({ success: false, message: error.message, error: error.message });
     }
 };
 
@@ -128,7 +130,8 @@ exports.updateProduct = async (req, res) => {
         res.json({ success: true, data });
     } catch (error) {
         console.error("Error in updateProduct:", error);
-        res.status(500).json({ success: false, error: error.message });
+        const status = error.statusCode || 500;
+        res.status(status).json({ success: false, message: error.message, error: error.message });
     }
 };
 
@@ -176,7 +179,13 @@ exports.getActiveProducts = async (req, res) => {
 
 exports.getFeaturedProducts = async (req, res) => {
     try {
-        const data = await productService.getFeaturedProducts();
+        const userId = req.user?.id || req.user?.user_id || req.query.userId || req.query.user_id || null;
+        const parseIds = (val) => (val ? String(val).split(',').map((s) => s.trim()).filter(Boolean) : []);
+        const recentlyViewed = parseIds(req.query.recentlyViewed || req.query.recently_viewed);
+        const cart = parseIds(req.query.cart || req.query.cartProductIds);
+        const wishlist = parseIds(req.query.wishlist);
+
+        const data = await productService.getFeaturedProducts({ userId, recentlyViewed, cart, wishlist });
         res.json({ success: true, data });
     } catch (error) {
         console.error("Error in getFeaturedProducts:", error);
