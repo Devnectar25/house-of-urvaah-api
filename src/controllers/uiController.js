@@ -834,7 +834,7 @@ exports.getPublicContactInfo = async (req, res) => {
         section_title: 'CUSTOMER CARE',
         email: 'houseofurvaah@gmail.com',
         phone: '+91 98333 25657',
-        hours: 'Monday – Saturday: 10:00 AM – 8:00 PM IST'
+        hours: 'Monday – Saturday: 10:00 AM – 7:00 PM IST'
       };
     }
 
@@ -875,7 +875,7 @@ exports.getAdminContactInfo = async (req, res) => {
     if (!concierge) {
       const inserted = await pool.query(
         `INSERT INTO ui_concierge_settings (section_badge, section_title, email, phone, hours)
-         VALUES ('CLIENT SERVICES', 'CUSTOMER CARE', 'houseofurvaah@gmail.com', '+91 98333 25657', 'Monday – Saturday: 10:00 AM – 8:00 PM IST')
+         VALUES ('CLIENT SERVICES', 'CUSTOMER CARE', 'houseofurvaah@gmail.com', '+91 98333 25657', 'Monday – Saturday: 10:00 AM – 7:00 PM IST')
          RETURNING *`
       );
       concierge = inserted.rows[0];
@@ -926,7 +926,7 @@ exports.updateConciergeSettings = async (req, res) => {
           section_title || 'CUSTOMER CARE',
           email || 'houseofurvaah@gmail.com',
           phone || '+91 98333 25657',
-          hours || 'Monday – Saturday: 10:00 AM – 8:00 PM IST'
+          hours || 'Monday – Saturday: 10:00 AM – 7:00 PM IST'
         ]
       );
     } else {
