@@ -146,7 +146,24 @@ exports.sendOtp = async (email) => {
  * Step 2: Verify OTP
  * Compares hashed OTP, checks expiry, handles 5-attempt / 15-minute lockout.
  */
-exports.verifyOtp = async (email, otp) => {
+let hasEnsuredPolicyCol = false;
+const ensurePolicyAcceptedColumn = async () => {
+    if (hasEnsuredPolicyCol) return;
+    try {
+        await pool.query("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS policy_accepted_at TIMESTAMPTZ;");
+        hasEnsuredPolicyCol = true;
+    } catch (err) {
+        console.warn('[authService] ensurePolicyAcceptedColumn warning:', err.message);
+    }
+};
+
+const parseAcceptedTimestamp = (val) => {
+    if (!val) return null;
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+exports.verifyOtp = async (email, otp, policyAcceptedAt = null) => {
     if (!email || !otp) {
         throw new Error("Email and OTP are required");
     }
@@ -220,10 +237,12 @@ exports.verifyOtp = async (email, otp) => {
         };
     }
 
-    // User exists -> Ensure is_verified is true
+    // User exists -> Ensure is_verified is true and store policy consent timestamp if provided
+    await ensurePolicyAcceptedColumn();
+    const acceptedIso = parseAcceptedTimestamp(policyAcceptedAt);
     await pool.query(
-        "UPDATE public.users SET is_verified = TRUE WHERE emailid = $1 OR username = $1",
-        [cleanEmail]
+        "UPDATE public.users SET is_verified = TRUE, policy_accepted_at = COALESCE($2::timestamptz, policy_accepted_at) WHERE emailid = $1 OR username = $1",
+        [cleanEmail, acceptedIso]
     );
 
     // Issue JWT token for returning user
@@ -241,7 +260,7 @@ exports.verifyOtp = async (email, otp) => {
  * Step 3: Complete First-Time User Details
  */
 exports.completeSignup = async (data) => {
-    const { email, firstName, lastName, phone } = data;
+    const { email, firstName, lastName, phone, policyAcceptedAt } = data;
 
     if (!email || !email.trim()) {
         throw new Error("Email is required");
@@ -265,6 +284,9 @@ exports.completeSignup = async (data) => {
     const fullName = `${cleanFirstName} ${cleanLastName}`.trim();
     const username = cleanEmail;
 
+    await ensurePolicyAcceptedColumn();
+    const acceptedIso = parseAcceptedTimestamp(policyAcceptedAt);
+
     // Check if user exists
     const existing = await pool.query("SELECT * FROM public.users WHERE emailid = $1 OR username = $1", [cleanEmail]);
     let userRow;
@@ -272,18 +294,19 @@ exports.completeSignup = async (data) => {
     if (existing.rows.length > 0) {
         const updateRes = await pool.query(`
             UPDATE public.users
-            SET first_name = $1, last_name = $2, fullname = $3, phone = $4, contactno = $4, is_verified = TRUE
+            SET first_name = $1, last_name = $2, fullname = $3, phone = $4, contactno = $4, is_verified = TRUE,
+                policy_accepted_at = COALESCE($6::timestamptz, policy_accepted_at)
             WHERE emailid = $5 OR username = $5
             RETURNING *;
-        `, [cleanFirstName, cleanLastName, fullName, cleanPhone, cleanEmail]);
+        `, [cleanFirstName, cleanLastName, fullName, cleanPhone, cleanEmail, acceptedIso]);
         userRow = updateRes.rows[0];
     } else {
         const insertRes = await pool.query(`
             INSERT INTO public.users
-            (username, emailid, first_name, last_name, fullname, phone, contactno, active, is_verified, createdate, member_since)
-            VALUES ($1, $2, $3, $4, $5, $6, $6, true, true, NOW(), NOW())
+            (username, emailid, first_name, last_name, fullname, phone, contactno, active, is_verified, createdate, member_since, policy_accepted_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $6, true, true, NOW(), NOW(), $7::timestamptz)
             RETURNING *;
-        `, [username, cleanEmail, cleanFirstName, cleanLastName, fullName, cleanPhone]);
+        `, [username, cleanEmail, cleanFirstName, cleanLastName, fullName, cleanPhone, acceptedIso]);
         userRow = insertRes.rows[0];
     }
 

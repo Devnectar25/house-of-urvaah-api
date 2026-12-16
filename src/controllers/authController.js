@@ -41,7 +41,7 @@ exports.sendOtp = async (req, res) => {
  */
 exports.verifyOtp = async (req, res) => {
     try {
-        const { email, otp } = req.body;
+        const { email, otp, policyAcceptedAt } = req.body;
 
         if (!email || !otp) {
             return res.status(400).json({
@@ -50,7 +50,7 @@ exports.verifyOtp = async (req, res) => {
             });
         }
 
-        const result = await authService.verifyOtp(email, otp);
+        const result = await authService.verifyOtp(email, otp, policyAcceptedAt);
 
         if (result.token) {
             setAuthCookie(res, result.token);

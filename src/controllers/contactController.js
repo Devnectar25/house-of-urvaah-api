@@ -1,8 +1,23 @@
 const pool = require('../config/db');
 const orderEmailService = require('../services/orderEmailService');
 
+let hasEnsuredLeadPolicyColumn = false;
+async function ensureLeadPolicyColumn() {
+    if (hasEnsuredLeadPolicyColumn) return;
+    await pool.query(
+        'ALTER TABLE contact_submissions ADD COLUMN IF NOT EXISTS policy_accepted_at TIMESTAMPTZ'
+    );
+    hasEnsuredLeadPolicyColumn = true;
+}
+
+function parseAcceptedTimestamp(value) {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 exports.submitContactForm = async (req, res) => {
-    const { name, email, phone, subject, message } = req.body;
+    const { name, email, phone, subject, message, policyAcceptedAt } = req.body;
 
     if (!name || !email || !message) {
         return res.status(400).json({
@@ -21,10 +36,13 @@ exports.submitContactForm = async (req, res) => {
     }
 
     try {
+        await ensureLeadPolicyColumn();
+        const acceptedAt = parseAcceptedTimestamp(policyAcceptedAt);
+
         const query = `
-            INSERT INTO contact_submissions (name, email, phone, subject, message, status)
-            VALUES ($1, $2, $3, $4, $5, 'new')
-            RETURNING id, name, email, phone, subject, message, status, created_at
+            INSERT INTO contact_submissions (name, email, phone, subject, message, status, policy_accepted_at)
+            VALUES ($1, $2, $3, $4, $5, 'new', $6)
+            RETURNING id, name, email, phone, subject, message, status, policy_accepted_at, created_at
         `;
 
         const result = await pool.query(query, [
@@ -32,7 +50,8 @@ exports.submitContactForm = async (req, res) => {
             email.trim().toLowerCase(),
             phone ? phone.trim() : null,
             (subject || 'General Inquiry').trim(),
-            message.trim()
+            message.trim(),
+            acceptedAt
         ]);
 
         const createdLead = result.rows[0];
@@ -67,9 +86,10 @@ exports.submitContactForm = async (req, res) => {
 
 exports.getAllLeads = async (req, res) => {
     try {
+        await ensureLeadPolicyColumn();
         const { status, search } = req.query;
         let query = `
-            SELECT id, name, email, phone, subject, message, COALESCE(status, 'new') AS status, notes, created_at
+            SELECT id, name, email, phone, subject, message, COALESCE(status, 'new') AS status, notes, policy_accepted_at, created_at
             FROM contact_submissions
             WHERE 1=1
         `;
@@ -143,7 +163,7 @@ exports.updateLeadStatus = async (req, res) => {
             SET status = COALESCE($1, status),
                 notes = COALESCE($2, notes)
             WHERE id = $3
-            RETURNING id, name, email, phone, subject, message, status, notes, created_at
+            RETURNING id, name, email, phone, subject, message, status, notes, policy_accepted_at, created_at
         `;
         const result = await pool.query(query, [status, notes, id]);
 
