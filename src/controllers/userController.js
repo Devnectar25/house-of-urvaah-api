@@ -1,7 +1,19 @@
 const pool = require('../config/db');
 
+let hasEnsuredPolicyCol = false;
+const ensurePolicyAcceptedColumn = async () => {
+    if (hasEnsuredPolicyCol) return;
+    try {
+        await pool.query("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS policy_accepted_at TIMESTAMPTZ;");
+        hasEnsuredPolicyCol = true;
+    } catch (err) {
+        console.warn('[userController] ensurePolicyAcceptedColumn warning:', err.message);
+    }
+};
+
 exports.getUsers = async (req, res) => {
     try {
+        await ensurePolicyAcceptedColumn();
         const { period, page, limit, search } = req.query;
 
         // Calculate end date for filtering if period is provided
@@ -23,13 +35,14 @@ exports.getUsers = async (req, res) => {
                 u.contactno, 
                 u.active, 
                 u.createdate,
+                u.policy_accepted_at,
                 COALESCE(u.member_since, u.createdate) as member_since,
                 COUNT(DISTINCT o.id) as total_orders,
                 COALESCE(SUM(CASE WHEN o.status != 'Cancelled' THEN o.total ELSE 0 END), 0) as total_spent
             FROM public.users u
             LEFT JOIN public.orders o ON u.username = o.user_id OR LOWER(u.emailid) = LOWER(o.user_id)
             ${whereClause}
-            GROUP BY u.username, u.emailid, u.fullname, u.contactno, u.active, u.createdate, u.member_since
+            GROUP BY u.username, u.emailid, u.fullname, u.contactno, u.active, u.createdate, u.policy_accepted_at, u.member_since
             ORDER BY u.createdate DESC
         `;
 
@@ -76,6 +89,9 @@ exports.getUsers = async (req, res) => {
                 if (row.fullname && row.fullname !== row.username) {
                     existing.name = row.fullname;
                 }
+                if (!existing.policyAcceptedAt && row.policy_accepted_at) {
+                    existing.policyAcceptedAt = row.policy_accepted_at;
+                }
             } else {
                 const userAddrs = addressMap.get(emailKey) || 
                                   addressMap.get((row.username || '').toLowerCase().trim()) || 
@@ -98,6 +114,7 @@ exports.getUsers = async (req, res) => {
                     phone: phoneVal,
                     active: row.active !== false,
                     createdAt: row.createdate || row.member_since,
+                    policyAcceptedAt: row.policy_accepted_at || null,
                     totalOrders: parseInt(row.total_orders) || 0,
                     totalSpent: parseFloat(row.total_spent) || 0,
                     addresses: userAddrs,
