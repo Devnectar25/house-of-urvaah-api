@@ -10,7 +10,7 @@ async function migrate() {
         section_title VARCHAR(150) DEFAULT 'ATELIER CONCIERGE',
         email VARCHAR(255) DEFAULT 'houseofurvaah@gmail.com',
         phone VARCHAR(100) DEFAULT '+91 98333 25657',
-        hours VARCHAR(255) DEFAULT 'Monday – Saturday: 10:00 AM – 8:00 PM IST',
+        hours VARCHAR(255) DEFAULT 'Monday – Saturday: 10:00 AM – 7:00 PM IST',
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
     );
@@ -34,7 +34,7 @@ async function migrate() {
   if (parseInt(cCount.rows[0].count) === 0) {
     await pool.query(`
       INSERT INTO public.ui_concierge_settings (section_badge, section_title, email, phone, hours)
-      VALUES ('CLIENT SERVICES', 'ATELIER CONCIERGE', 'houseofurvaah@gmail.com', '+91 98333 25657', 'Monday – Saturday: 10:00 AM – 8:00 PM IST')
+      VALUES ('CLIENT SERVICES', 'ATELIER CONCIERGE', 'houseofurvaah@gmail.com', '+91 98333 25657', 'Monday – Saturday: 10:00 AM – 7:00 PM IST')
     `);
     console.log('Seeded ui_concierge_settings');
   }

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS public.ui_concierge_settings (
     section_title VARCHAR(150) DEFAULT 'ATELIER CONCIERGE',
     email VARCHAR(255) DEFAULT 'houseofurvaah@gmail.com',
     phone VARCHAR(100) DEFAULT '+91 22 4900 8800',
-    hours VARCHAR(255) DEFAULT 'Monday – Saturday: 10:00 AM – 8:00 PM IST',
+    hours VARCHAR(255) DEFAULT 'Monday – Saturday: 10:00 AM – 7:00 PM IST',
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
