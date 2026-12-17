@@ -279,11 +279,11 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
           }
         </style>
       </head>
-      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #FAF8F5; font-family: 'Georgia', serif; color: #111111;">
-        <div class="email-container" style="max-width: 620px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #EAE6DF; padding: 45px 35px; box-sizing: border-box;">
+      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #F0F8FA; font-family: 'Georgia', serif; color: #111111;">
+        <div class="email-container" style="max-width: 620px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #111111; border-radius: 12px; padding: 45px 35px; box-sizing: border-box;">
           
           <!-- Header -->
-          <div style="text-align: center; border-bottom: 1px solid #EAE6DF; padding-bottom: 25px; margin-bottom: 30px;">
+          <div style="text-align: center; border-bottom: 1px solid #D5E8EE; padding-bottom: 25px; margin-bottom: 30px;">
             <div style="font-size: 24px; letter-spacing: 0.25em; text-transform: uppercase; font-weight: 400; color: #111111;">
               HOUSE OF URVAAH
             </div>
@@ -304,7 +304,7 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Order Summary Card -->
-          <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 18px 20px; margin-bottom: 30px; box-sizing: border-box;">
+          <div style="background-color: #F0F8FA; border: 1px solid #D5E8EE; padding: 18px 20px; margin-bottom: 30px; box-sizing: border-box;">
             <table style="width: 100%; border-collapse: collapse; font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; line-height: 1.6;">
               <tr>
                 <td style="padding: 5px 0; color: #777777; text-transform: uppercase; letter-spacing: 0.1em; font-size: 10px; width: 42%; vertical-align: top;">
@@ -341,9 +341,9 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
             <table style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr style="font-size: 10px; color: #888888; text-transform: uppercase; letter-spacing: 0.15em; font-family: 'Helvetica Neue', Arial, sans-serif; text-align: left;">
-                  <th style="padding: 10px 0; border-bottom: 1px solid #EAE6DF; font-weight: 500;">Item</th>
-                  <th style="padding: 10px 0; border-bottom: 1px solid #EAE6DF; font-weight: 500; text-align: center; width: 45px;">Qty</th>
-                  <th style="padding: 10px 0; border-bottom: 1px solid #EAE6DF; font-weight: 500; text-align: right; width: 90px;">Total</th>
+                  <th style="padding: 10px 0; border-bottom: 1px solid #D5E8EE; font-weight: 500;">Item</th>
+                  <th style="padding: 10px 0; border-bottom: 1px solid #D5E8EE; font-weight: 500; text-align: center; width: 45px;">Qty</th>
+                  <th style="padding: 10px 0; border-bottom: 1px solid #D5E8EE; font-weight: 500; text-align: right; width: 90px;">Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -353,7 +353,7 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Totals Breakdown -->
-          <div style="border-top: 1px solid #EAE6DF; padding-top: 15px; margin-bottom: 30px; box-sizing: border-box;">
+          <div style="border-top: 1px solid #D5E8EE; padding-top: 15px; margin-bottom: 30px; box-sizing: border-box;">
             <table style="width: 100%; border-collapse: collapse; font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; line-height: 1.8;">
               <tr>
                 <td style="padding: 4px 0; color: #555555; vertical-align: top;">Subtotal:</td>
@@ -377,7 +377,7 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Delivery Address Summary -->
-          <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 20px; margin-bottom: 30px; box-sizing: border-box;">
+          <div style="background-color: #F0F8FA; border: 1px solid #D5E8EE; padding: 20px; margin-bottom: 30px; box-sizing: border-box;">
             <div style="font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: #111111; font-weight: 600; margin-bottom: 8px;">
               DELIVERY DESTINATION
             </div>
@@ -395,7 +395,7 @@ const sendOrderConfirmationWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Footer -->
-          <div style="border-top: 1px solid #EAE6DF; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
+          <div style="border-top: 1px solid #D5E8EE; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
             HOUSE OF URVAAH CUSTOMER CARE<br/>
             EASTERN WINDS, 1402, E WING &bull; KURLA EAST, MUMBAI 400070<br/>
             For inquiries, reply to this email or contact <a href="mailto:${SUPPORT_EMAIL}" style="color: #111111; text-decoration: underline;">${SUPPORT_EMAIL}</a>
@@ -623,11 +623,11 @@ const sendPaymentStatusWorkflow = async (orderId, paymentStatus, paymentDetails 
           }
         </style>
       </head>
-      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #FAF8F5; font-family: 'Georgia', serif; color: #111111;">
-        <div class="email-container" style="max-width: 580px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #EAE6DF; padding: 45px 35px; box-sizing: border-box;">
+      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #F0F8FA; font-family: 'Georgia', serif; color: #111111;">
+        <div class="email-container" style="max-width: 580px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #111111; border-radius: 12px; padding: 45px 35px; box-sizing: border-box;">
           
           <!-- Header -->
-          <div style="text-align: center; border-bottom: 1px solid #EAE6DF; padding-bottom: 25px; margin-bottom: 30px;">
+          <div style="text-align: center; border-bottom: 1px solid #D5E8EE; padding-bottom: 25px; margin-bottom: 30px;">
             <div style="font-size: 24px; letter-spacing: 0.25em; text-transform: uppercase; font-weight: 400; color: #111111;">
               HOUSE OF URVAAH
             </div>
@@ -638,7 +638,7 @@ const sendPaymentStatusWorkflow = async (orderId, paymentStatus, paymentDetails 
 
           <!-- Status Pill -->
           <div style="text-align: center; margin-bottom: 20px;">
-            <span style="display: inline-block; background-color: #FAF8F5; border: 1px solid #D6D0C5; color: #111111; font-size: 10px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; padding: 6px 18px; font-family: 'Helvetica Neue', Arial, sans-serif;">
+            <span style="display: inline-block; background-color: #F0F8FA; border: 1px solid #6899AB; color: #111111; font-size: 10px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; padding: 6px 18px; font-family: 'Helvetica Neue', Arial, sans-serif;">
               ${statusBadgeText}
             </span>
           </div>
@@ -655,7 +655,7 @@ const sendPaymentStatusWorkflow = async (orderId, paymentStatus, paymentDetails 
           </div>
 
           <!-- Transaction Card -->
-          <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 18px 16px; margin-bottom: 30px; box-sizing: border-box;">
+          <div style="background-color: #F0F8FA; border: 1px solid #D5E8EE; padding: 18px 16px; margin-bottom: 30px; box-sizing: border-box;">
             <table style="width: 100%; border-collapse: collapse; font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; line-height: 1.6;">
               <tr>
                 <td style="padding: 6px 0; color: #777777; text-transform: uppercase; letter-spacing: 0.1em; font-size: 10px; width: 38%; vertical-align: top;">
@@ -706,7 +706,7 @@ const sendPaymentStatusWorkflow = async (orderId, paymentStatus, paymentDetails 
           ${statusActionBtn}
 
           <!-- Footer -->
-          <div style="border-top: 1px solid #EAE6DF; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
+          <div style="border-top: 1px solid #D5E8EE; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
             HOUSE OF URVAAH TREASURY & BILLING<br/>
             EASTERN WINDS, 1402, E WING &bull; KURLA EAST, MUMBAI 400070<br/>
             For inquiries, contact <a href="mailto:${SUPPORT_EMAIL}" style="color: #111111; text-decoration: underline;">${SUPPORT_EMAIL}</a>
@@ -927,11 +927,11 @@ const sendInvoiceWorkflow = async (orderId, options = {}) => {
           }
         </style>
       </head>
-      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #FAF8F5; font-family: 'Georgia', serif; color: #111111;">
-        <div class="email-container" style="max-width: 600px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #EAE6DF; padding: 45px 35px; box-sizing: border-box;">
+      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #F0F8FA; font-family: 'Georgia', serif; color: #111111;">
+        <div class="email-container" style="max-width: 600px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #111111; border-radius: 12px; padding: 45px 35px; box-sizing: border-box;">
           
           <!-- Header -->
-          <div style="text-align: center; border-bottom: 1px solid #EAE6DF; padding-bottom: 25px; margin-bottom: 30px;">
+          <div style="text-align: center; border-bottom: 1px solid #D5E8EE; padding-bottom: 25px; margin-bottom: 30px;">
             <div style="font-size: 24px; letter-spacing: 0.25em; text-transform: uppercase; font-weight: 400; color: #111111;">
               HOUSE OF URVAAH
             </div>
@@ -942,7 +942,7 @@ const sendInvoiceWorkflow = async (orderId, options = {}) => {
 
           <!-- Status Badge -->
           <div style="text-align: center; margin-bottom: 20px;">
-            <span style="display: inline-block; background-color: #FAF8F5; border: 1px solid #D6D0C5; color: #111111; font-size: 10px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; padding: 6px 18px; font-family: 'Helvetica Neue', Arial, sans-serif;">
+            <span style="display: inline-block; background-color: #F0F8FA; border: 1px solid #6899AB; color: #111111; font-size: 10px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; padding: 6px 18px; font-family: 'Helvetica Neue', Arial, sans-serif;">
               TAX INVOICE ISSUED &bull; PDF ATTACHED
             </span>
           </div>
@@ -959,7 +959,7 @@ const sendInvoiceWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Invoice Details Card -->
-          <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 18px 16px; margin-bottom: 30px; box-sizing: border-box;">
+          <div style="background-color: #F0F8FA; border: 1px solid #D5E8EE; padding: 18px 16px; margin-bottom: 30px; box-sizing: border-box;">
             <table style="width: 100%; border-collapse: collapse; font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; line-height: 1.6;">
               <tr>
                 <td style="padding: 6px 0; color: #777777; text-transform: uppercase; letter-spacing: 0.1em; font-size: 10px; width: 40%; vertical-align: top;">
@@ -1005,7 +1005,7 @@ const sendInvoiceWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Attachment Notice -->
-          <div style="border: 1px dashed #D6D0C5; padding: 15px; margin-bottom: 30px; text-align: center; font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; color: #555555; word-break: break-all; overflow-wrap: anywhere;">
+          <div style="border: 1px dashed #6899AB; padding: 15px; margin-bottom: 30px; text-align: center; font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; color: #555555; word-break: break-all; overflow-wrap: anywhere;">
             📄 <strong>${attachmentFilename}</strong> has been attached to this email for your accounting records.
           </div>
 
@@ -1017,7 +1017,7 @@ const sendInvoiceWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Footer -->
-          <div style="border-top: 1px solid #EAE6DF; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
+          <div style="border-top: 1px solid #D5E8EE; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
             HOUSE OF URVAAH &bull; OFFICIAL TAX INVOICE<br/>
             GSTIN &bull; REGISTERED LUXURY HOUSE<br/>
             For questions regarding this invoice, email <a href="mailto:${SUPPORT_EMAIL}" style="color: #111111; text-decoration: underline;">${SUPPORT_EMAIL}</a>
@@ -1202,7 +1202,7 @@ const sendDeliveryConfirmationWorkflow = async (orderId, options = {}) => {
       ].filter(Boolean).join(' &bull; ');
 
       return `
-        <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 18px 16px; margin-bottom: 14px; font-family: 'Helvetica Neue', Arial, sans-serif; box-sizing: border-box;">
+        <div style="background-color: #F0F8FA; border: 1px solid #D5E8EE; padding: 18px 16px; margin-bottom: 14px; font-family: 'Helvetica Neue', Arial, sans-serif; box-sizing: border-box;">
           <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px;">
             <tr>
               <td style="vertical-align: top;">
@@ -1218,7 +1218,7 @@ const sendDeliveryConfirmationWorkflow = async (orderId, options = {}) => {
               </td>
             </tr>
           </table>
-          <div style="border-top: 1px dashed #EAE6DF; padding-top: 12px; text-align: center;">
+          <div style="border-top: 1px dashed #D5E8EE; padding-top: 12px; text-align: center;">
             <a href="${feedbackUrl}" class="mobile-btn" style="background-color: #111111; color: #ffffff !important; padding: 11px 18px; text-decoration: none; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 700; display: block; text-align: center; box-sizing: border-box; width: 100%;">
               ★ RATE &amp; SHARE FEEDBACK
             </a>
@@ -1251,11 +1251,11 @@ const sendDeliveryConfirmationWorkflow = async (orderId, options = {}) => {
           }
         </style>
       </head>
-      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #FAF8F5; font-family: 'Georgia', serif; color: #111111;">
-        <div class="email-container" style="max-width: 620px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #EAE6DF; padding: 45px 35px; box-sizing: border-box;">
+      <body class="email-wrapper" style="margin: 0; padding: 30px 15px; background-color: #F0F8FA; font-family: 'Georgia', serif; color: #111111;">
+        <div class="email-container" style="max-width: 620px; width: 100%; margin: 0 auto; background-color: #ffffff; border: 1px solid #111111; border-radius: 12px; padding: 45px 35px; box-sizing: border-box;">
           
           <!-- Header -->
-          <div style="text-align: center; border-bottom: 1px solid #EAE6DF; padding-bottom: 25px; margin-bottom: 30px;">
+          <div style="text-align: center; border-bottom: 1px solid #D5E8EE; padding-bottom: 25px; margin-bottom: 30px;">
             <div style="font-size: 24px; letter-spacing: 0.25em; text-transform: uppercase; font-weight: 400; color: #111111;">
               HOUSE OF URVAAH
             </div>
@@ -1296,7 +1296,7 @@ const sendDeliveryConfirmationWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Invoice Attachment Notice Card -->
-          <div style="background-color: #FAF8F5; border: 1px solid #EAE6DF; padding: 20px; margin: 25px 0; font-family: 'Helvetica Neue', Arial, sans-serif; box-sizing: border-box;">
+          <div style="background-color: #F0F8FA; border: 1px solid #D5E8EE; padding: 20px; margin: 25px 0; font-family: 'Helvetica Neue', Arial, sans-serif; box-sizing: border-box;">
             <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: #111111; margin-bottom: 8px;">
               OFFICIAL TAX INVOICE ATTACHED
             </div>
@@ -1316,7 +1316,7 @@ const sendDeliveryConfirmationWorkflow = async (orderId, options = {}) => {
           </div>
 
           <!-- Footer -->
-          <div style="border-top: 1px solid #EAE6DF; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
+          <div style="border-top: 1px solid #D5E8EE; padding-top: 25px; margin-top: 35px; text-align: center; font-size: 10px; color: #888888; font-family: 'Helvetica Neue', Arial, sans-serif; line-height: 1.8; letter-spacing: 0.1em; text-transform: uppercase;">
             HOUSE OF URVAAH &bull; BESPOKE LUXURY HOUSE<br/>
             EASTERN WINDS, 1402, E WING &bull; KURLA EAST, MUMBAI 400070<br/>
             For customer care assistance, reach us at <a href="mailto:${SUPPORT_EMAIL}" style="color: #111111; text-decoration: underline;">${SUPPORT_EMAIL}</a>
@@ -1637,13 +1637,13 @@ const sendOwnerOrderNotificationWorkflow = async (orderId, options = {}) => {
 
       return `
         <tr>
-          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; font-size: 13px; color: #111111;">
+          <td style="padding: 12px 8px; border-bottom: 1px solid #D5E8EE; font-size: 13px; color: #111111;">
             <strong>${escapeHtml(item.name || item.title || 'Garment')}</strong>
             ${itemNotes ? `<div style="font-size: 11px; color: #555555; margin-top: 3px;">${itemNotes}</div>` : ''}
           </td>
-          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; text-align: center; font-size: 13px;">${qty}</td>
-          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; text-align: right; font-size: 13px;">${formatINR(unitPrice)}</td>
-          <td style="padding: 12px 8px; border-bottom: 1px solid #EAE6DF; text-align: right; font-size: 13px; font-weight: 600;">${formatINR(lineTotal)}</td>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #D5E8EE; text-align: center; font-size: 13px;">${qty}</td>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #D5E8EE; text-align: right; font-size: 13px;">${formatINR(unitPrice)}</td>
+          <td style="padding: 12px 8px; border-bottom: 1px solid #D5E8EE; text-align: right; font-size: 13px; font-weight: 600;">${formatINR(lineTotal)}</td>
         </tr>
       `;
     }).join('');
@@ -1665,13 +1665,13 @@ const sendOwnerOrderNotificationWorkflow = async (orderId, options = {}) => {
           @media only screen and (max-width: 600px) {
             .email-outer { padding: 12px 8px !important; }
             .email-card { padding: 18px 14px !important; }
-            .stack-col { display: block !important; width: 100% !important; box-sizing: border-box !important; border-right: none !important; border-bottom: 1px solid #EAE6DF !important; }
+            .stack-col { display: block !important; width: 100% !important; box-sizing: border-box !important; border-right: none !important; border-bottom: 1px solid #D5E8EE !important; }
             .stack-col-last { display: block !important; width: 100% !important; box-sizing: border-box !important; }
             .items-th, .items-td { padding: 8px 4px !important; font-size: 12px !important; }
           }
         </style>
       </head>
-      <body style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #FAF8F3; color: #111111; margin: 0; padding: 0;">
+      <body style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #F0F8FA; color: #111111; margin: 0; padding: 0;">
         <div class="email-outer" style="padding: 20px 10px;">
         <div class="email-card" style="max-width: 640px; width: 100%; box-sizing: border-box; margin: 0 auto; background: #FFFFFF; border: 1px solid #E5E0D8; padding: 24px;">
           <div style="border-bottom: 2px solid #111111; padding-bottom: 14px; margin-bottom: 18px;">
@@ -1680,9 +1680,9 @@ const sendOwnerOrderNotificationWorkflow = async (orderId, options = {}) => {
             <div style="font-size: 12px; color: #555555; margin-top: 4px;">Placed on ${escapeHtml(orderDateIST)} IST</div>
           </div>
 
-          <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 18px; background: #FAF8F3; border: 1px solid #EAE6DF;">
+          <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 18px; background: #F0F8FA; border: 1px solid #D5E8EE;">
             <tr>
-              <td class="stack-col" style="padding: 14px; vertical-align: top; width: 50%; border-right: 1px solid #EAE6DF; word-break: break-word;">
+              <td class="stack-col" style="padding: 14px; vertical-align: top; width: 50%; border-right: 1px solid #D5E8EE; word-break: break-word;">
                 <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #555555; margin-bottom: 8px;">Customer &amp; Parcel Address</div>
                 <div style="font-size: 13px; line-height: 1.6; color: #111111;">
                   <strong>${escapeHtml(customerName || 'Customer')}</strong><br/>
@@ -1739,8 +1739,8 @@ const sendOwnerOrderNotificationWorkflow = async (orderId, options = {}) => {
               <td style="padding: 6px 6px; text-align: right; font-size: 13px; white-space: nowrap;">${shippingFee > 0 ? formatINR(shippingFee) : 'FREE'}</td>
             </tr>
             <tr>
-              <td style="padding: 10px 6px; font-size: 15px; font-weight: 700; border-top: 1px solid #EAE6DF;">Grand Total (${isCod ? 'Collect on Delivery' : 'Paid'})</td>
-              <td style="padding: 10px 6px; text-align: right; font-size: 15px; font-weight: 700; border-top: 1px solid #EAE6DF; white-space: nowrap;">${formatINR(grandTotal)}</td>
+              <td style="padding: 10px 6px; font-size: 15px; font-weight: 700; border-top: 1px solid #D5E8EE;">Grand Total (${isCod ? 'Collect on Delivery' : 'Paid'})</td>
+              <td style="padding: 10px 6px; text-align: right; font-size: 15px; font-weight: 700; border-top: 1px solid #D5E8EE; white-space: nowrap;">${formatINR(grandTotal)}</td>
             </tr>
           </table>
         </div>
@@ -1813,12 +1813,12 @@ const sendOwnerRequestNotificationWorkflow = async ({
     const itemsHtml = itemsList.length > 0
       ? itemsList.map((it) => `
           <tr>
-            <td style="padding: 8px; border-bottom: 1px solid #EAE6DF; font-size: 13px;">
+            <td style="padding: 8px; border-bottom: 1px solid #D5E8EE; font-size: 13px;">
               <strong>${escapeHtml(it.name || it.title || `Item #${it.product_id || ''}`)}</strong>
               ${it.size ? ` &bull; Size: ${escapeHtml(it.size)}` : ''}
               ${it.color && String(it.color).toLowerCase() !== 'default' ? ` &bull; Color: ${escapeHtml(it.color)}` : ''}
             </td>
-            <td style="padding: 8px; border-bottom: 1px solid #EAE6DF; text-align: center; font-size: 13px;">${parseInt(it.quantity || 1, 10)}</td>
+            <td style="padding: 8px; border-bottom: 1px solid #D5E8EE; text-align: center; font-size: 13px;">${parseInt(it.quantity || 1, 10)}</td>
           </tr>
         `).join('')
       : '';
@@ -1837,7 +1837,7 @@ const sendOwnerRequestNotificationWorkflow = async ({
           }
         </style>
       </head>
-      <body style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #FAF8F3; color: #111111; margin: 0; padding: 0;">
+      <body style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #F0F8FA; color: #111111; margin: 0; padding: 0;">
         <div class="email-outer" style="padding: 20px 10px;">
         <div class="email-card" style="max-width: 640px; width: 100%; box-sizing: border-box; margin: 0 auto; background: #FFFFFF; border: 1px solid #E5E0D8; padding: 24px;">
           <div style="border-bottom: 2px solid #111111; padding-bottom: 12px; margin-bottom: 18px;">
@@ -1845,7 +1845,7 @@ const sendOwnerRequestNotificationWorkflow = async ({
             <h2 style="margin: 6px 0 0; font-size: 18px; color: #111111;">${escapeHtml(cleanType)}${orderNum ? ` — #${escapeHtml(orderNum)}` : ''}</h2>
           </div>
 
-          <div style="background: #FAF8F3; border: 1px solid #EAE6DF; padding: 14px; font-size: 13px; line-height: 1.6; margin-bottom: 16px;">
+          <div style="background: #F0F8FA; border: 1px solid #D5E8EE; padding: 14px; font-size: 13px; line-height: 1.6; margin-bottom: 16px;">
             <strong>Customer:</strong> ${escapeHtml(customerName)}<br/>
             <strong>Email:</strong> ${escapeHtml(customerEmail)}<br/>
             <strong>Phone:</strong> ${escapeHtml(customerPhone)}<br/>
